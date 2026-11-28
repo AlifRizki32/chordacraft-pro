@@ -1,0 +1,66 @@
+# ChordaCraft v1 — Strict .gitignore
+# Never commit raw datasets, binary shards, model weights, secrets, or build artifacts.
+
+# Raw datasets & media
+data/
+datasets/
+raw_data/
+pdmx/
+gmd/
+*.tar.gz
+*.tgz
+*.zip
+*.mxl
+*.musicxml
+*.mid
+*.midi
+*.parquet
+*.csv
+*.sf2
+*.wav
+*.mp3
+
+# Binary shards, model weights, checkpoints, audit outputs
+*.bin
+*.safetensors
+*.onnx
+*.onnx.data
+*.pt
+*.pth
+*.ckpt
+checkpoints/
+audit_out/
+
+# Secrets & credentials
+kaggle.json
+.kaggle/
+.env
+.env.*
+*.pem
+*.key
+secrets.*
+hf_token*
+
+# Training logs & local probe outputs
+runs/
+events.out.tfevents.*
+probe_cpu_report.json
+probe_gpu_report.json
+
+# Rust / WASM / Python / Node build artifacts
+target/
+pkg/
+*.wasm
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+node_modules/
+web/dist/
+.wrangler/
+
+# OS & editor junk
+.DS_Store
+Thumbs.db

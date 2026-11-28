@@ -1,0 +1,3 @@
+[workspace]
+members = ["crates/chordacraft-core"]
+resolver = "2"

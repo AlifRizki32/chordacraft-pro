@@ -1,0 +1,13 @@
+[build-system]
+requires = ["maturin>=1.5,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "chordacraft-core"
+version = "0.1.0"
+description = "Dual-target Rust core (PyO3 bindings) for ChordaCraft REMI+ tokenization and evaluation"
+requires-python = ">=3.10"
+
+[tool.maturin]
+features = ["python"]
+module-name = "chordacraft_core"
