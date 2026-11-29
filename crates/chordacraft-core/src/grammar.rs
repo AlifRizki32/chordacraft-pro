@@ -47,6 +47,18 @@ impl Default for GrammarConfig {
     }
 }
 
+fn log_add_exp(a: f32, b: f32) -> f32 {
+    match (a.is_finite(), b.is_finite()) {
+        (true, true) => {
+            let m = a.max(b);
+            m + ((a - m).exp() + (b - m).exp()).ln()
+        }
+        (true, false) => a,
+        (false, true) => b,
+        (false, false) => f32::NEG_INFINITY,
+    }
+}
+
 fn chord_tone_intervals(q: ChordQuality) -> &'static [u8] {
     match q {
         ChordQuality::Maj => &[0, 4, 7],
@@ -169,7 +181,8 @@ impl GrammarEngine {
                 if self.bars_started < self.config.target_bars {
                     logits[hv.bar_id as usize] = original[hv.bar_id as usize];
                 } else {
-                    logits[stop_id as usize] = original[stop_id as usize];
+                    let s = log_add_exp(original[hv.bar_id as usize], original[stop_id as usize]);
+                    logits[stop_id as usize] = if s.is_finite() { s } else { 0.0 };
                 }
             }
             DecodePhase::AfterBar => {
@@ -234,7 +247,8 @@ impl GrammarEngine {
                 if self.bars_started < self.config.target_bars {
                     logits[hv.bar_id as usize] = original[hv.bar_id as usize];
                 } else {
-                    logits[stop_id as usize] = original[stop_id as usize];
+                    logits[stop_id as usize] =
+                        log_add_exp(original[hv.bar_id as usize], original[stop_id as usize]);
                 }
             }
             DecodePhase::Finished => unreachable!(),
@@ -392,6 +406,11 @@ impl GrammarEngine {
                 .position(|&t| t == hv.bar_id)
                 .unwrap_or(prefix.len())
         };
+        for &tok in &prefix[..start_idx] {
+            if let Some(HarmoniaToken::TimeSig(ts)) = hv.parse(tok) {
+                self.config.time_sig = ts;
+            }
+        }
         if start_idx >= prefix.len() {
             return self.bars_started;
         }

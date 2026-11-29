@@ -546,6 +546,38 @@ mod tests {
         assert!((c4 - 0.0).abs() < 1e-6);
         assert!((f_sharp4 + 2.0).abs() < 1e-6);
 
+        // Verify TimeSig_6/8 sync and final-bar log_add_exp(Bar, stop_id) marginalization
+        let mut ts_eng = GrammarEngine::new(GrammarConfig {
+            target_bars: 1,
+            is_fim: false,
+            time_sig: TimeSig::FourFour,
+            ..Default::default()
+        });
+        let prefix_68 = vec![
+            hv.bos_id,
+            hv.task_cont_id,
+            hv.key_id(0, false),
+            hv.density_id(1),
+            hv.timesig_id(TimeSig::SixEight),
+            hv.tempo_id(120),
+            hv.bar_id,
+            hv.pos_id(0).unwrap(),
+            hv.pitch_id(60).unwrap(),
+            hv.vel_id(4),
+            hv.dur_id_for_ticks(12),
+        ];
+        assert_eq!(ts_eng.sync_from_prefix(&prefix_68), 1);
+        assert_eq!(ts_eng.config.time_sig, TimeSig::SixEight);
+
+        let mut end_logits = vec![-10.0f32; hv.len()];
+        end_logits[hv.bar_id as usize] = 4.0;
+        end_logits[hv.eos_id as usize] = -2.0;
+        ts_eng.apply_mask(&mut end_logits);
+        // P(EOS) must absorb Bar's mass via log_add_exp(4.0, -2.0) > 4.0
+        assert!(end_logits[hv.eos_id as usize] > 4.0);
+        // 6/8 has 36 positions (0..35), so Pos_36 must remain masked out (-inf)
+        assert!(end_logits[hv.pos_id(36).unwrap() as usize].is_infinite());
+
         let piece = sample_piano_piece();
         let h_bytes = piano_piece_to_humanized_midi_bytes(&piece, 99, 8.0);
         assert!(h_bytes.starts_with(b"MThd"));

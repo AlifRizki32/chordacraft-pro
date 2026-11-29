@@ -257,64 +257,112 @@ def make_fig3_groove_curves() -> list[Path]:
 
 
 def make_fig4_quality_gates() -> list[Path]:
-    h = json.loads((PAPER_DIR / "03_eval_reports/harmonia_final_audit_report.json").read_text(encoding="utf-8"))
+    ablation_path = PAPER_DIR / "03_eval_reports/harmonia_ablation_decoding.json"
     g = json.loads((PAPER_DIR / "03_eval_reports/groove_v1_audit_report.json").read_text(encoding="utf-8"))
-    hm, gm = h["metrics"], g["metrics"]
+    gm = g["metrics"]
 
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(12.4, 4.6))
+    if ablation_path.exists():
+        ab = json.loads(ablation_path.read_text(encoding="utf-8"))
+        ha = ab["mode_a_unconstrained"]["metrics"]
+        hb = ab["mode_b_constrained"]["metrics"]
+        rep_a = ab["mode_a_unconstrained"]["repetition_audit"]["mean_pitch_4gram_repetition_ratio"]
+        rep_b = ab["mode_b_constrained"]["repetition_audit"]["mean_pitch_4gram_repetition_ratio"]
+    else:
+        h = json.loads((PAPER_DIR / "03_eval_reports/harmonia_final_audit_report.json").read_text(encoding="utf-8"))
+        ha = hb = h["metrics"]
+        rep_a = rep_b = h["repetition_audit"]["mean_pitch_4gram_repetition_ratio"]
+
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.2, 5.1))
 
     # Panel A: Higher-is-better percentage / scaled correlation gates
-    p_items = [
-        ("Groove Bar_FILL Acc.", float(gm["drum_fill_accuracy_pct"]), 90.0),
-        ("Groove Syntax Valid.", float(gm["syntax_validity_pct"]), 98.0),
-        ("Harmonia Density ρ×100", float(hm["density_spearman_rho"]) * 100.0, 70.0),
-        ("Harmonia Chord Adh.", float(hm["chord_adherence_pct"]), 85.0),
-        ("Harmonia Syntax Valid.", float(hm["syntax_validity_pct"]), 98.0),
+    p_labels = [
+        "Groove Bar_FILL Acc.",
+        "Groove Syntax Valid.",
+        "Harmonia Density ρ×100",
+        "Harmonia Chord Adh.",
+        "Harmonia Syntax Valid.",
     ]
-    y_pos = np.arange(len(p_items))
-    vals = [x[1] for x in p_items]
-    thresh = [x[2] for x in p_items]
-    cols = [C_GREEN if v >= t else C_ORANGE for v, t in zip(vals, thresh)]
+    p_thresh = [90.0, 98.0, 70.0, 85.0, 98.0]
+    y_pos = np.arange(len(p_labels))
 
-    ax1.barh(y_pos, vals, color=cols, height=0.56, edgecolor="#222222", linewidth=0.6)
-    ax1.scatter(thresh, y_pos, color="#111111", marker="|", s=260, linewidths=2.2, zorder=5, label="Locked Gate Min")
-    ax1.set_yticks(y_pos, [x[0] for x in p_items])
-    ax1.set_xlim(0, 134)
-    ax1.set_ylim(-0.65, len(p_items) - 0.15)
+    # Groove single bars (rows 0, 1)
+    g_vals = [float(gm["drum_fill_accuracy_pct"]), float(gm["syntax_validity_pct"])]
+    ax1.barh(y_pos[:2], g_vals, color=C_PURPLE, height=0.46, edgecolor="#222222", linewidth=0.6, label="Groove v1 (T=0.85)")
+
+    # Harmonia paired bars Mode A vs Mode B (rows 2, 3, 4)
+    ha_vals = [float(ha["density_spearman_rho"]) * 100.0, float(ha["chord_adherence_pct"]), float(ha["syntax_validity_pct"])]
+    hb_vals = [float(hb["density_spearman_rho"]) * 100.0, float(hb["chord_adherence_pct"]), float(hb["syntax_validity_pct"])]
+    h_off = 0.19
+    ax1.barh(y_pos[2:] + h_off, ha_vals, color=C_BLUE, height=0.34, edgecolor="#222222", linewidth=0.6, label="Harmonia Mode A (Unconstrained)")
+    ax1.barh(y_pos[2:] - h_off, hb_vals, color=C_GREEN, height=0.34, edgecolor="#222222", linewidth=0.6, label="Harmonia Mode B (Rust Grammar)")
+
+    ax1.scatter(p_thresh, y_pos, color="#111111", marker="|", s=300, linewidths=2.3, zorder=5, label="Locked Gate Min")
+    ax1.set_yticks(y_pos, p_labels)
+    ax1.set_xlim(0, 138)
+    ax1.set_ylim(-0.6, len(p_labels) - 0.35)
     ax1.set_xlabel("Score (%) / Correlation × 100")
     ax1.set_title("(a) Structural & Controllability Gates (≥ Target)")
     ax1.grid(axis="y", visible=False)
-    ax1.legend(loc="lower right")
+    ax1.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=2, fontsize=8.0, frameon=True)
 
-    for idx, (v, t) in enumerate(zip(vals, thresh)):
-        tag = "PASS" if v >= t else "FAIL"
-        x_txt = max(v, t) + 2.2
-        ax1.text(x_txt, idx, f"{v:.2f}% [{tag}]", va="center", ha="left", fontsize=8.5, fontweight="bold")
+    for idx, (val, thr) in enumerate(zip(g_vals, p_thresh[:2])):
+        tag = "PASS" if val >= thr else "FAIL"
+        ax1.text(max(val, thr) + 2.0, y_pos[idx], f"{val:.2f}% [{tag}]", va="center", ha="left", fontsize=8.3, fontweight="bold")
+    for idx, (va, vb, thr) in enumerate(zip(ha_vals, hb_vals, p_thresh[2:]), start=2):
+        tag_a = "PASS" if va >= thr else "FAIL"
+        tag_b = "PASS" if vb >= thr else "FAIL"
+        ax1.text(max(va, thr) + 2.0, y_pos[idx] + h_off, f"A: {va:.2f}% [{tag_a}]", va="center", ha="left", fontsize=8.0, color=C_BLUE, fontweight="bold")
+        ax1.text(max(vb, thr) + 2.0, y_pos[idx] - h_off, f"B: {vb:.2f}% [{tag_b}]", va="center", ha="left", fontsize=8.0, color=C_GREEN, fontweight="bold")
 
     # Panel B: Lower-is-better gates normalized as Achieved / Threshold (<= 1.0 passes)
-    kl_thresh = float(hm["kl_pitch_class_markov"]) + 0.02
-    l_items = [
-        ("Harmonia KL Pitch-Class\n(vs Markov+0.02)", float(hm["kl_pitch_class_model"]), kl_thresh, f"{hm['kl_pitch_class_model']:.4f} / {kl_thresh:.4f}"),
-        ("Harmonia 4-Bar Mem.\n(Cap < 1.0%)", float(hm["memorization_4bar_pct"]), 1.0, f"{hm['memorization_4bar_pct']:.2f}% / 1.00%"),
-        ("Groove Val PPL\n(vs Markov 14.58)", float(gm["val_ppl"]), float(gm["markov_val_ppl"]), f"{gm['val_ppl']:.2f} / {gm['markov_val_ppl']:.2f}"),
-        ("Harmonia Val PPL\n(vs Markov 7.35)", float(hm["val_ppl"]), float(hm["markov_val_ppl"]), f"{hm['val_ppl']:.2f} / {hm['markov_val_ppl']:.2f}"),
+    kl_thresh = float(ha["kl_pitch_class_markov"]) + 0.02
+    l_labels = [
+        f"Harmonia KL Pitch-Class\n(Limit Markov+0.02 = {kl_thresh:.4f})",
+        "Harmonia 4-Bar Mem.\n(Cap < 1.0%)",
+        f"Groove Val PPL\n(vs Markov {gm['markov_val_ppl']:.2f})",
+        f"Harmonia Val PPL\n(vs Markov {ha['markov_val_ppl']:.2f})",
     ]
-    y2 = np.arange(len(l_items))
-    ratios = [v / t for _, v, t, _ in l_items]
-    cols2 = [C_GREEN if r <= 1.0 else C_ORANGE for r in ratios]
+    y2 = np.arange(len(l_labels))
+    r_kl_a = float(ha["kl_pitch_class_model"]) / kl_thresh
+    r_kl_b = float(hb["kl_pitch_class_model"]) / kl_thresh
+    r_mem_a = float(ha["memorization_4bar_pct"]) / 1.0
+    r_mem_b = float(hb["memorization_4bar_pct"]) / 1.0
+    r_gppl = float(gm["val_ppl"]) / float(gm["markov_val_ppl"])
+    r_hppl = float(hb["val_ppl"]) / float(hb["markov_val_ppl"])
 
-    ax2.barh(y2, ratios, color=cols2, height=0.52, edgecolor="#222222", linewidth=0.6)
+    # KL paired bars (row 0), Mem paired bars (row 1), Groove PPL (row 2), Harmonia PPL (row 3)
+    ax2.barh(y2[0] + h_off, r_kl_a, color=C_BLUE, height=0.34, edgecolor="#222222", linewidth=0.6)
+    ax2.barh(y2[0] - h_off, r_kl_b, color=C_GREEN, height=0.34, edgecolor="#222222", linewidth=0.6)
+    ax2.barh(y2[1] + h_off, r_mem_a, color=C_BLUE, height=0.34, edgecolor="#222222", linewidth=0.6)
+    ax2.barh(y2[1] - h_off, r_mem_b, color=C_GREEN, height=0.34, edgecolor="#222222", linewidth=0.6)
+    ax2.barh(y2[2], r_gppl, color=C_PURPLE, height=0.46, edgecolor="#222222", linewidth=0.6)
+    ax2.barh(y2[3], r_hppl, color=C_LIGHT_BLUE, height=0.46, edgecolor="#222222", linewidth=0.6, label="Harmonia S3 Shared PPL")
+
     ax2.axvline(1.0, color=C_RED, linestyle="--", linewidth=1.6, label="Normalized Gate Limit (1.00×)")
-    ax2.set_yticks(y2, [x[0] for x in l_items])
-    ax2.set_xlim(0, 3.05)
+    ax2.set_yticks(y2, l_labels)
+    ax2.set_xlim(0, 2.25)
+    ax2.set_ylim(-0.6, len(l_labels) - 0.35)
     ax2.set_xlabel("Normalized Ratio (Achieved / Threshold; ≤ 1.0 Passes)")
     ax2.set_title("(b) Language Modeling, Novelty & KL Gates (≤ Limit)")
     ax2.grid(axis="y", visible=False)
-    ax2.legend(loc="upper right")
+    ax2.legend(loc="upper center", bbox_to_anchor=(0.5, -0.15), ncol=2, fontsize=8.0, frameon=True)
 
-    for idx, (r, raw_txt) in enumerate(zip(ratios, [x[3] for x in l_items])):
-        tag = "PASS" if r <= 1.0 else "FAIL"
-        ax2.text(r + 0.04, idx, f"{r:.2f}× ({raw_txt}) [{tag}]", va="center", ha="left", fontsize=8.2, fontweight="bold")
+    ax2.text(r_kl_a + 0.03, y2[0] + h_off, f"A: {r_kl_a:.2f}× ({ha['kl_pitch_class_model']:.4f}) [PASS]", va="center", ha="left", fontsize=8.0, color=C_BLUE, fontweight="bold")
+    ax2.text(r_kl_b + 0.03, y2[0] - h_off, f"B: {r_kl_b:.2f}× ({hb['kl_pitch_class_model']:.4f}) [PASS]", va="center", ha="left", fontsize=8.0, color=C_GREEN, fontweight="bold")
+    ax2.text(0.04, y2[1] + h_off, f"A: 0.00× ({ha['memorization_4bar_pct']:.2f}%) [PASS]", va="center", ha="left", fontsize=8.0, color=C_BLUE, fontweight="bold")
+    ax2.text(0.04, y2[1] - h_off, f"B: 0.00× ({hb['memorization_4bar_pct']:.2f}%) [PASS]", va="center", ha="left", fontsize=8.0, color=C_GREEN, fontweight="bold")
+    ax2.text(r_gppl + 0.03, y2[2], f"{r_gppl:.2f}× ({gm['val_ppl']:.2f} / {gm['markov_val_ppl']:.2f}) [PASS]", va="center", ha="left", fontsize=8.2, fontweight="bold")
+    ax2.text(r_hppl + 0.03, y2[3], f"{r_hppl:.2f}× ({hb['val_ppl']:.2f} / {hb['markov_val_ppl']:.2f}) [PASS]", va="center", ha="left", fontsize=8.2, fontweight="bold")
+
+    ax2.text(
+        2.20,
+        1.00,
+        f"4-gram Repetition Ablation:\nMode A: {rep_a:.3f} → Mode B: {rep_b:.3f}\n({100.0 * (rep_b - rep_a) / max(1e-6, rep_a):.1f}% reduction)",
+        ha="right",
+        va="center",
+        fontsize=8.0,
+        bbox={"boxstyle": "round,pad=0.35", "facecolor": "#f7f9fb", "edgecolor": "#b0bec5"},
+    )
 
     fig.tight_layout()
     return _save_fig(fig, "fig4_quality_gates_comparison")

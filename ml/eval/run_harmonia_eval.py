@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import shutil
 import statistics
+import warnings
 from collections import Counter
 from pathlib import Path
 from typing import Any
@@ -15,7 +15,7 @@ import chordacraft_core
 import mido
 import numpy as np
 import torch
-from huggingface_hub import HfApi, hf_hub_download, snapshot_download
+from huggingface_hub import HfApi, get_token, hf_hub_download, snapshot_download
 from safetensors.torch import load_model
 from torch.utils.data import DataLoader
 
@@ -24,10 +24,12 @@ from ml.eval.audit_gate import (
     measure_fim_continuity,
 )
 from ml.eval.markov_baseline import MarkovBaseline
-from ml.eval.render_wav import find_soundfont, render_midi_to_wav
+from ml.eval.render_wav import find_fluidsynth_bin, find_soundfont, render_midi_to_wav
 from ml.train.dataset import HarmoniaShardDataset
 from ml.train.model import build_model, load_vocab_meta
 from ml.train.train import evaluate_validation, get_git_commit
+
+warnings.filterwarnings("ignore", message=".*past_key_values.*")
 
 
 @torch.no_grad()
@@ -44,22 +46,29 @@ def fast_harmonia_sample(
     ban_tokens: tuple[int, ...] = (0,),
     seed: int | None = None,
 ) -> list[int]:
-    """FP16-accelerated autoregressive top-p sampler (Mode A unconstrained baseline)."""
+    """KV-cache accelerated autoregressive top-p sampler (Mode A unconstrained baseline)."""
     was_training = model.training
     model.eval()
-    seq = list(prompt_tokens)
+    seq = list(prompt_tokens) or [1]
+    if max_new_tokens <= 0:
+        if was_training:
+            model.train()
+        return seq
     max_ctx = getattr(getattr(model, "config", None), "max_position_embeddings", 2048)
     use_amp = device.type == "cuda"
     gen = torch.Generator(device="cpu")
     if seed is not None:
         gen.manual_seed(int(seed))
 
+    inp = torch.tensor([seq[-max_ctx:]], dtype=torch.long, device=device)
+    with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+        out = model(input_ids=inp, use_cache=True)
+    pkv = out.past_key_values
+    cache_len = inp.shape[1]
+    next_logits = out.logits[0, -1, :].float()
+
     for step_idx in range(max_new_tokens):
-        ctx = seq[-max_ctx:]
-        inp = torch.tensor([ctx], dtype=torch.long, device=device)
-        with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
-            out = model(input_ids=inp, use_cache=False)
-        logits = out.logits[0, -1, :].float()
+        logits = next_logits.clone()
         if repetition_penalty > 1.0 and len(seq) > 6:
             for tid in set(seq[-24:]):
                 if logits[tid] > 0:
@@ -84,8 +93,21 @@ def fast_harmonia_sample(
         next_pos = torch.multinomial(sorted_probs.cpu(), num_samples=1, generator=gen if seed is not None else None)
         next_tok = int(sorted_idx[int(next_pos.item())].item())
         seq.append(next_tok)
-        if next_tok in stop_tokens:
+        if next_tok in stop_tokens or step_idx + 1 >= max_new_tokens:
             break
+
+        if cache_len >= max_ctx - 1:
+            inp = torch.tensor([seq[-max_ctx:]], dtype=torch.long, device=device)
+            with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+                out = model(input_ids=inp, use_cache=True)
+            cache_len = inp.shape[1]
+        else:
+            inp = torch.tensor([[next_tok]], dtype=torch.long, device=device)
+            with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+                out = model(input_ids=inp, past_key_values=pkv, use_cache=True)
+            cache_len += 1
+        pkv = out.past_key_values
+        next_logits = out.logits[0, -1, :].float()
 
     if was_training:
         model.train()
@@ -110,10 +132,10 @@ def sample_harmonia_constrained(
     max_new_tokens: int = 240,
     seed: int = 42,
 ) -> list[int]:
-    """Production sampler powered by Rust `PyGrammarSampler` (identical to browser WASM)."""
+    """KV-cache accelerated production sampler powered by Rust `PyGrammarSampler`."""
     was_training = model.training
     model.eval()
-    seq = list(prompt_tokens)
+    seq = list(prompt_tokens) or [1]
     max_ctx = getattr(getattr(model, "config", None), "max_position_embeddings", 2048)
     use_amp = device.type == "cuda"
 
@@ -133,18 +155,35 @@ def sample_harmonia_constrained(
     )
     gs.feed_prefix(seq)
 
-    for _ in range(max_new_tokens):
-        if gs.is_finished():
-            break
-        ctx = seq[-max_ctx:]
-        inp = torch.tensor([ctx], dtype=torch.long, device=device)
+    if max_new_tokens > 0 and not gs.is_finished():
+        inp = torch.tensor([seq[-max_ctx:]], dtype=torch.long, device=device)
         with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
-            out = model(input_ids=inp, use_cache=False)
-        logits_list = out.logits[0, -1, :].float().tolist()
-        next_tok = int(gs.step(logits_list))
-        seq.append(next_tok)
-        if gs.is_finished():
-            break
+            out = model(input_ids=inp, use_cache=True)
+        pkv = out.past_key_values
+        cache_len = inp.shape[1]
+        next_logits = out.logits[0, -1, :].float()
+
+        for step_idx in range(max_new_tokens):
+            if gs.is_finished():
+                break
+            logits_list = next_logits.tolist()
+            next_tok = int(gs.step(logits_list))
+            seq.append(next_tok)
+            if gs.is_finished() or step_idx + 1 >= max_new_tokens:
+                break
+
+            if cache_len >= max_ctx - 1:
+                inp = torch.tensor([seq[-max_ctx:]], dtype=torch.long, device=device)
+                with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+                    out = model(input_ids=inp, use_cache=True)
+                cache_len = inp.shape[1]
+            else:
+                inp = torch.tensor([[next_tok]], dtype=torch.long, device=device)
+                with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+                    out = model(input_ids=inp, past_key_values=pkv, use_cache=True)
+                cache_len += 1
+            pkv = out.past_key_values
+            next_logits = out.logits[0, -1, :].float()
 
     # Trim any unfinished trailing note tokens if max_new_tokens was reached before EOS/EOM
     if not gs.is_finished():
@@ -155,6 +194,8 @@ def sample_harmonia_constrained(
         bar_id = tokens.index("Bar")
         cut = len(seq)
         while cut > len(prompt_tokens) and seq[cut - 1] not in dur_ids and seq[cut - 1] != bar_id:
+            cut -= 1
+        if cut > len(prompt_tokens) and seq[cut - 1] == bar_id and bar_id in seq[: cut - 1]:
             cut -= 1
         seq = seq[:cut]
         if seq and seq[-1] != stop_id:
@@ -202,8 +243,13 @@ def load_markov_baselines(
     hf_token: str | None,
     cache_dir: Path,
 ) -> dict[str, Any]:
-    """Loads baselines/markov_4gram_baselines.json from HF Hub, falling back to quick local fit."""
+    """Loads baselines/markov_4gram_baselines.json from repo archive or HF Hub, falling back to quick local fit."""
+    repo_baseline = Path(__file__).resolve().parents[2] / "docs" / "paper" / "03_eval_reports" / "markov_4gram_baselines.json"
+    if repo_baseline.exists():
+        return json.loads(repo_baseline.read_text(encoding="utf-8"))
     local_json = cache_dir / "markov_4gram_baselines.json"
+    if local_json.exists():
+        return json.loads(local_json.read_text(encoding="utf-8"))
     if hf_repo and hf_token:
         try:
             dl = hf_hub_download(
@@ -311,7 +357,8 @@ def _export_midi_and_optional_wav(
     manifest: list[dict[str, Any]] = []
     mid_ok = 0
     wav_ok = 0
-    fs_ok = bool(shutil.which("fluidsynth") and find_soundfont()) if render_wav else False
+    fs_ok = bool(find_fluidsynth_bin() and find_soundfont()) if render_wav else False
+    renderer_name = "fluidsynth" if fs_ok else ("harmonic_piano_synth" if render_wav else "none")
 
     for idx, seq in enumerate(sequences, start=1):
         stem = stems[idx - 1] if stems and (idx - 1) < len(stems) else f"sample_{idx:02d}"
@@ -327,7 +374,7 @@ def _export_midi_and_optional_wav(
                 midi_bytes = bytes(chordacraft_core.harmonia_tokens_to_midi_bytes(seq))
             mid_path.write_bytes(midi_bytes)
             mid_ok += 1
-            if fs_ok:
+            if render_wav:
                 try:
                     rendered_wav = render_midi_to_wav(mid_path, wav_path)
                     if rendered_wav:
@@ -355,6 +402,7 @@ def _export_midi_and_optional_wav(
         "midi_valid": mid_ok,
         "wav_rendered": wav_ok,
         "fluidsynth_available": fs_ok,
+        "renderer": renderer_name,
         "humanizer_used": bool(use_humanizer),
         "out_dir": str(out_dir),
         "manifest": manifest,
@@ -524,7 +572,7 @@ def generate_density_sweep_samples(
                     temperature=temperature,
                     top_p=top_p,
                     repetition_penalty=repetition_penalty,
-                    max_new_tokens=200,
+                    max_new_tokens=520,
                     seed=4000 + d * 100 + j,
                 )
             else:
@@ -759,18 +807,62 @@ def run_decoding_ablation(
     out_dir.mkdir(parents=True, exist_ok=True)
     if device is None:
         device = torch.device("cuda:0" if torch.cuda.is_available() else "cpu")
+    if device.type == "cpu":
+        torch.set_num_threads(max(1, os.cpu_count() or 4))
 
+    print(f"[ablation] Starting on device={device} (threads={torch.get_num_threads()})", flush=True)
     ckpt_dir = _resolve_or_pull_ckpt(ckpt_dir, out_dir, hf_repo, hf_subdir_fallback, hf_token)
     model = _load_harmonia_from_ckpt(ckpt_dir, device, model_override=model_override)
     seq_len = getattr(getattr(model, "config", None), "max_position_embeddings", 2048)
 
+    eval_max_batches = 24 if device.type == "cpu" else 48
     val_ds = HarmoniaShardDataset(shards_dir, split="val", seq_len=seq_len, fim_prob=0.0, augment=False, pack_sequences=False)
-    val_loader = DataLoader(val_ds, batch_size=8 if device.type == "cpu" else 16, shuffle=False, num_workers=0)
-    val_loss, val_ppl = evaluate_validation(model, val_loader, device, use_amp=(device.type == "cuda"), max_batches=48)
+    ckpt_file = ckpt_dir / "model.safetensors"
+    ckpt_stat = ckpt_file.stat()
+    ppl_cache_key = {
+        "ckpt_resolved": str(ckpt_file.resolve()),
+        "ckpt_size": int(ckpt_stat.st_size),
+        "seq_len": int(seq_len),
+        "eval_max_batches": int(eval_max_batches),
+        "model_override": model_override,
+    }
+    ppl_cache_path = out_dir / "perplexity_cache.json"
+    cached_ppl: dict[str, Any] | None = None
+    if ppl_cache_path.exists():
+        try:
+            cand = json.loads(ppl_cache_path.read_text(encoding="utf-8"))
+            if cand.get("key") == ppl_cache_key:
+                cached_ppl = cand
+        except Exception:
+            cached_ppl = None
 
-    test_ds = HarmoniaShardDataset(shards_dir, split="test", seq_len=seq_len, fim_prob=0.0, augment=False, pack_sequences=False)
-    test_loader = DataLoader(test_ds, batch_size=8 if device.type == "cpu" else 16, shuffle=False, num_workers=0)
-    test_loss, test_ppl = evaluate_validation(model, test_loader, device, use_amp=(device.type == "cuda"), max_batches=48)
+    if cached_ppl is not None:
+        val_loss = float(cached_ppl["val_loss"])
+        val_ppl = float(cached_ppl["val_ppl"])
+        test_loss = float(cached_ppl["test_loss"])
+        test_ppl = float(cached_ppl["test_ppl"])
+        print(f"[ablation] Perplexity loaded from cache: val_ppl={val_ppl:.4f}, test_ppl={test_ppl:.4f}", flush=True)
+    else:
+        val_loader = DataLoader(val_ds, batch_size=8 if device.type == "cpu" else 16, shuffle=False, num_workers=0)
+        val_loss, val_ppl = evaluate_validation(model, val_loader, device, use_amp=(device.type == "cuda"), max_batches=eval_max_batches)
+
+        test_ds = HarmoniaShardDataset(shards_dir, split="test", seq_len=seq_len, fim_prob=0.0, augment=False, pack_sequences=False)
+        test_loader = DataLoader(test_ds, batch_size=8 if device.type == "cpu" else 16, shuffle=False, num_workers=0)
+        test_loss, test_ppl = evaluate_validation(model, test_loader, device, use_amp=(device.type == "cuda"), max_batches=eval_max_batches)
+        ppl_cache_path.write_text(
+            json.dumps(
+                {
+                    "key": ppl_cache_key,
+                    "val_loss": round(val_loss, 5),
+                    "val_ppl": round(val_ppl, 4),
+                    "test_loss": round(test_loss, 5),
+                    "test_ppl": round(test_ppl, 4),
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
+        )
+        print(f"[ablation] Perplexity computed: val_ppl={val_ppl:.4f}, test_ppl={test_ppl:.4f}", flush=True)
 
     baselines = load_markov_baselines(shards_dir, hf_repo=hf_repo, hf_token=hf_token, cache_dir=out_dir)
     markov_val_ppl = float(baselines["harmonia"]["val_ppl"])
@@ -794,6 +886,7 @@ def run_decoding_ablation(
     platform_name = "kaggle_t4x2_ddp" if gpu_count >= 2 else ("kaggle_t4" if Path("/kaggle/working").exists() else "local_cpu")
 
     # === Mode A: Unconstrained Baseline (T=0.85, top_p=0.90, rep=1.0) ===
+    print("[ablation] Running Mode A (unconstrained)...", flush=True)
     mode_a_unconstrained = [
         fast_harmonia_sample(model, pr, device=device, max_new_tokens=220, temperature=0.85, top_p=0.90, repetition_penalty=1.0, seed=100 + i)
         for i, pr in enumerate(eval_prefixes)
@@ -831,6 +924,7 @@ def run_decoding_ablation(
     gate_a["repetition_audit"] = compute_repetition_summary(mode_a_unconstrained)
 
     # === Mode B: Production Sampler + Rust GrammarEngine (T=0.75, top_p=0.90, rep=1.12) ===
+    print("[ablation] Running Mode B (Rust Grammar + chord guidance + rep_penalty=1.12)...", flush=True)
     mode_b_unconstrained = []
     for i, pr in enumerate(eval_prefixes):
         pr_bars = sum(1 for t in pr if t == bar_id)
@@ -846,7 +940,7 @@ def run_decoding_ablation(
                 temperature=0.75,
                 top_p=0.90,
                 repetition_penalty=1.12,
-                max_new_tokens=220,
+                max_new_tokens=360,
                 seed=200 + i,
             )
         )
@@ -1019,7 +1113,7 @@ def main() -> int:
     p.add_argument("--no_hf_push", action="store_true")
     args = p.parse_args()
 
-    hf_token = None if args.no_hf_push else (os.environ.get("HF_TOKEN", "").strip() or None)
+    hf_token = None if args.no_hf_push else (os.environ.get("HF_TOKEN", "").strip() or get_token())
     if args.mode == "ablation":
         rep = run_decoding_ablation(
             shards_dir=Path(args.shards_dir),

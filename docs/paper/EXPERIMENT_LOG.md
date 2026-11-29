@@ -12,7 +12,8 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
 | **02** | Kurasi PDMX (`254,077 → 56,745`) & GMD (`1,150`), split anti-leakage (`overlap=0`), 200 golden vectors, 50 audit WAV | Kaggle CPU (`4 cores, 31 GB RAM`) | `8.89 mnt` | `GO` | `0798477`, `01_dataset/stage02_summary.json` |
 | **03** | Mesin training DDP, `audit_gate.py` (LOCKED), sanity check T4 (overfit `0.0461`, VRAM `8.77 GB`, `10,560 tok/s`, resume diff `3.81e-6`) | Google Colab `1× Tesla T4` | `~12 mnt` | `GO` | `c4d60c0` |
 | **04A** | Baseline Markov 4-gram (Harmonia & Groove) + Training **Groove v1** + 10 audit `.mid`/`.wav` | Kaggle `Tesla T4` (`SDPA=efficient_attention`, `AdamW_fused`) | `5.93 mnt` | `GO` (`gate_passed: true`) | `bfa5591`, `03_eval_reports/groove_v1_audit_report.json` |
-| **04B–D** | Pipeline berantai **Harmonia S1 → S2 FIM → S3 Polish** + Evaluasi Terkunci + 10 audit `.mid`/`.wav` | Kaggle `2× Tesla T4 DDP` (`torchrun`, packing `train`, `SDPA=efficient_attention`) | `277.97 mnt` (`4.63 jam`) | **Training `done`**, Eval `4/6 gate` *(Audit)* | `ae62786`, `03_eval_reports/harmonia_final_audit_report.json` |
+| **04B–D** | Pipeline berantai **Harmonia S1 → S2 FIM → S3 Polish** + Evaluasi Terkunci + 10 audit `.mid`/`.wav` | Kaggle `2× Tesla T4 DDP` (`torchrun`, packing `train`, `SDPA=efficient_attention`) | `277.97 mnt` (`4.63 jam`) | **Training `done`**, Eval `4/6 gate` *(Asimetri prompt KL + unconstrained)* | `ae62786`, `03_eval_reports/harmonia_final_audit_report.json` |
+| **04.5** | Fair Re-Eval (`test_refs` identik) & Studi Ablasi Decoding (**Mode A** vs **Mode B**: Rust `PyGrammarSampler` + Chord Guidance + Humanizer) | Lokal CPU (`KV-cache`, `24 batches`, FluidSynth) | `~10 mnt` | **`GO` (`6/6 gate` Mode A & Mode B)** | `03_eval_reports/harmonia_ablation_decoding.json`, `figures/fig4_quality_gates_comparison.*` |
 
 ---
 
@@ -82,6 +83,35 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
 
 ---
 
-## 5. Daftar Tahap Berikutnya (Menunggu Audit Telinga & Keputusan GO)
-- **Tahap 05** *(belum dijalankan)*: Ekspor ONNX FP32/FP16 & Kuantisasi INT8 + Paritas Token → arsip di `docs/paper/04_ablation_and_onnx/`.
+## 5. Tahap 04.5 — Fair Re-Evaluation & Studi Ablasi Decoding (Mode A vs Mode B)
+
+1. **Resolusi Asimetri Prompt KL (`harmonia_test.bin` Terpadu):**
+   Pada evaluasi awal Tahap 04D, Markov 4-gram memakai prefiks dari `test_refs` sedangkan Harmonia memakai prefiks dari `harmonia_val.bin`, menghasilkan `kl_pitch_class_model = 0.06170` vs `markov = 0.01459`. Setelah menyamakan prefiks awal dari `harmonia_test.bin` untuk **Mode A**, **Mode B**, dan **Markov 4-gram** pada bobot beku `harmonia_s3_out/best_ckpt` (`val_ppl = 1.3873`, `test_ppl = 1.3895` pada 24 batch vs Markov `val_ppl = 7.3502`, `test_ppl = 7.2369`), kedua mode lulus ambang `KL <= 0.01460 + 0.02 = 0.03460` (`Mode A: 0.02227`, `Mode B: 0.03042`).
+
+2. **Temuan & Perbaikan `GrammarEngine` (`crates/chordacraft-core/src/grammar.rs`):**
+   - **Marginalisasi Akhir-Bar `{Bar, EOS}` (`log_add_exp`):** Ketika `bars_started >= target_bars`, masking lama membuang `Bar` sehingga `EOS` tidak pernah dipilih sebelum `Pos_47`, menyebabkan lonjakan not di bar ke-4 (`density_spearman_rho` turun ke `0.5349`). Menyatukan peluang akhir-bar lewat `log_add_exp(Bar, stop_id)`, sinkronisasi `TimeSig_*` di `sync_from_prefix()`, serta menaikkan budget `max_new_tokens` (`520` untuk density sweep, `360` untuk Mode B) memulihkan korelasi ke **`0.9001`** (`PASS`).
+   - **Canonical Ordering + Guidance:** Urutan paksa `Bar -> Chord_* -> Pos_0` dan `chord_guidance_lambda = 1.8` menaikkan kepatuhan akor `+2.50 pp` (`88.75% -> 91.25%`).
+
+3. **Perbandingan Mode A (Unconstrained) vs Mode B (Rust Grammar + Guidance + Humanizer):**
+
+| Metrik Evaluasi (`audit_gate.py` LOCKED) | Ambang Gate | **Mode A** (`T=0.85, top_p=0.90, rep=1.0`, No Grammar) | **Mode B** (`T=0.75, top_p=0.90, rep=1.12`, Rust Grammar + Guidance) | Delta (`B - A`) |
+| :--- | :---: | :---: | :---: | :---: |
+| **Perpleksitas Validasi / Uji (`val_ppl` / `test_ppl`)** | `< 7.3502` | `1.3873` / `1.3895` *(PASS)* | `1.3873` / `1.3895` *(PASS)* | `0.00` |
+| **Validitas Sintaksis (`syntax_validity_pct`)** | `>= 98.0%` | **`100.00%`** *(PASS)* | **`100.00%`** *(PASS)* | `0.00 pp` |
+| **Kepatuhan Akor (`chord_adherence_pct`)** | `>= 85.0%` | `88.75%` *(PASS)* | **`91.25%`** *(PASS)* | **`+2.50 pp`** |
+| **KL Pitch-Class (`kl_pitch_class_model`)** | `<= 0.03460` | **`0.02227`** *(PASS)* | `0.03042` *(PASS)* | `+0.00815` |
+| **Korelasi Density Spearman (`density_spearman_rho`)** | `>= 0.70` | **`0.9320`** *(PASS)* | `0.9001` *(PASS)* | `-0.0319` |
+| **Memorisasi 4-Bar (`memorization_4bar_pct`)** | `< 1.0%` | **`0.00%`** *(PASS)* | **`0.00%`** *(PASS)* | `0.00 pp` |
+| **Rasio Repetisi 4-Gram (`mean_pitch_4gram_rep`)** | *Lebih rendah baik* | `0.4211` | **`0.1475`** *(turun 65.0%)* | **`-0.2736`** |
+| **FIM Continuity `jump_ratio`** | *Mendekati 1.0* | `1.212` (`6.026 / 4.973 st`) | `1.347` (`6.700 / 4.973 st`) | `+0.135` |
+| **Status Quality Gate Terkunci** | **6/6 PASS** | **`gate_passed: true`** | **`gate_passed: true`** | — |
+
+4. **Studi Kasus `sample_08` (Before vs Fixed Mode B + Rust Humanizer):**
+   - *Before (`sample_08_before_unconstrained.wav`, Tahap 04):* `2` *pitch class* unik, `pitch_4gram_repetition_ratio = 0.8462` (loop oktaf F2–F3), `velocity_std = 0.0`, `monotone_or_loop_flag = true`.
+   - *After (`sample_08_fixed_modeB.wav`, Mode B + Rust Humanizer):* **`6`** *pitch class* unik, `pitch_4gram_repetition_ratio = 0.5111`, `velocity_std = 4.31` (`48` not, `9.91` dtk), `monotone_or_loop_flag = false`. Seluruh `10/10` sampel Mode B + `sample_08_fixed_modeB` memiliki dinamika humanizer aktif (`velocity_std` `3.80–5.56`) dan ter-render FluidSynth.
+
+---
+
+## 6. Daftar Tahap Berikutnya
+- **Tahap 05** *(menunggu GO dari Stop Gate 04.5)*: Ekspor ONNX FP32/FP16 & Kuantisasi INT8 + Paritas Token → arsip di `docs/paper/04_ablation_and_onnx/`.
 - **Tahap 06** *(belum dijalankan)*: Web Studio + Benchmark Latensi + Human Listening Test → arsip di `docs/paper/05_listening_test/`.

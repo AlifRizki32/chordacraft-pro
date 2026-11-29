@@ -1,0 +1,169 @@
+{
+  "schema_version": "1.0.0",
+  "operation": "O4_5_fair_reeval_and_decoding_ablation",
+  "git_commit": "01b0654",
+  "checkpoint_evaluated": "raw_data\\stage04_harmonia_out\\harmonia_s3_out\\best_ckpt",
+  "fair_prompt_note": "Mode A, Mode B, and Markov 4-gram all use identical test prefixes from harmonia_test.bin.",
+  "perplexity_summary": {
+    "val_loss": 0.32739,
+    "val_ppl": 1.3873,
+    "test_loss": 0.32894,
+    "test_ppl": 1.3895,
+    "markov_val_ppl": 7.3502,
+    "markov_test_ppl": 7.2369
+  },
+  "mode_a_unconstrained": {
+    "operation": "O4_5_modeA_unconstrained",
+    "git_commit": "01b0654",
+    "platform": "local_cpu",
+    "gpu_count_detected": 0,
+    "status": "completed_clean",
+    "compute_used_minutes": 0.0,
+    "tokens_seen": 0,
+    "avg_tokens_per_sec": 0.0,
+    "peak_vram_gb_per_gpu": 0.0,
+    "metrics": {
+      "val_ppl": 1.3873,
+      "markov_val_ppl": 7.3502,
+      "syntax_validity_pct": 100.0,
+      "chord_adherence_pct": 88.75,
+      "kl_pitch_class_model": 0.02227,
+      "kl_pitch_class_markov": 0.0146,
+      "density_spearman_rho": 0.932,
+      "memorization_4bar_pct": 0.0
+    },
+    "gate_checks": {
+      "ppl_beats_markov": true,
+      "syntax_valid_ge_98": true,
+      "chord_adherence_ge_85": true,
+      "kl_beats_markov": true,
+      "density_rho_ge_0_70": true,
+      "memorization_lt_1pct": true
+    },
+    "audio_samples": "ablation_samples_mode_b/*.wav",
+    "gate_passed": true,
+    "sampler_config": {
+      "temperature": 0.85,
+      "top_p": 0.9,
+      "repetition_penalty": 1.0,
+      "rust_grammar": false
+    },
+    "fim_continuity": {
+      "fim_junction_mean_semitones": 6.026,
+      "ref_junction_mean_semitones": 4.973,
+      "jump_ratio": 1.212
+    },
+    "repetition_audit": {
+      "decoded_count": 30,
+      "mean_pitch_4gram_repetition_ratio": 0.4211,
+      "max_pitch_4gram_repetition_ratio": 0.7353,
+      "mean_unique_pitch_classes": 6.3,
+      "monotone_or_loop_count": 1
+    }
+  },
+  "mode_b_constrained": {
+    "operation": "O4_5_modeB_constrained_rust_grammar",
+    "git_commit": "01b0654",
+    "platform": "local_cpu",
+    "gpu_count_detected": 0,
+    "status": "completed_clean",
+    "compute_used_minutes": 0.0,
+    "tokens_seen": 0,
+    "avg_tokens_per_sec": 0.0,
+    "peak_vram_gb_per_gpu": 0.0,
+    "metrics": {
+      "val_ppl": 1.3873,
+      "markov_val_ppl": 7.3502,
+      "syntax_validity_pct": 100.0,
+      "chord_adherence_pct": 91.25,
+      "kl_pitch_class_model": 0.03042,
+      "kl_pitch_class_markov": 0.0146,
+      "density_spearman_rho": 0.9001,
+      "memorization_4bar_pct": 0.0
+    },
+    "gate_checks": {
+      "ppl_beats_markov": true,
+      "syntax_valid_ge_98": true,
+      "chord_adherence_ge_85": true,
+      "kl_beats_markov": true,
+      "density_rho_ge_0_70": true,
+      "memorization_lt_1pct": true
+    },
+    "audio_samples": "ablation_samples_mode_b/*.wav",
+    "gate_passed": true,
+    "sampler_config": {
+      "temperature": 0.75,
+      "top_p": 0.9,
+      "repetition_penalty": 1.12,
+      "rust_grammar": true,
+      "max_polyphony": 8,
+      "chord_guidance_lambda_forced": 1.8,
+      "humanizer": true
+    },
+    "fim_continuity": {
+      "fim_junction_mean_semitones": 6.7,
+      "ref_junction_mean_semitones": 4.973,
+      "jump_ratio": 1.347
+    },
+    "repetition_audit": {
+      "decoded_count": 30,
+      "mean_pitch_4gram_repetition_ratio": 0.1475,
+      "max_pitch_4gram_repetition_ratio": 0.7241,
+      "mean_unique_pitch_classes": 6.33,
+      "monotone_or_loop_count": 2
+    }
+  },
+  "comparison_delta": {
+    "chord_adherence_delta_pp": 2.5,
+    "syntax_validity_delta_pp": 0.0,
+    "repetition_ratio_delta": -0.2736,
+    "monotone_loops_mode_a": 1,
+    "monotone_loops_mode_b": 2
+  },
+  "sample_08_case_study": {
+    "prompt_tokens_len": 20,
+    "stage04_original_monotone": {
+      "unique_pitch_classes": 2,
+      "pitch_4gram_repetition_ratio": 0.8462,
+      "max_4gram_repeats": 7,
+      "velocity_std": 0.0,
+      "monotone_or_loop_flag": true
+    },
+    "mode_a_fair_rerun": {
+      "decoded_count": 1,
+      "mean_pitch_4gram_repetition_ratio": 0.5686,
+      "max_pitch_4gram_repetition_ratio": 0.5686,
+      "mean_unique_pitch_classes": 4,
+      "monotone_or_loop_count": 0
+    },
+    "mode_b_fixed_humanized": {
+      "decoded_count": 1,
+      "mean_pitch_4gram_repetition_ratio": 0.5111,
+      "max_pitch_4gram_repetition_ratio": 0.5111,
+      "mean_unique_pitch_classes": 6,
+      "monotone_or_loop_count": 0,
+      "sample_id": "sample_08_fixed_modeB",
+      "token_count": 209,
+      "decoded_ok": true,
+      "humanized": true,
+      "midi_file": "sample_08_fixed_modeB.mid",
+      "wav_file": "sample_08_fixed_modeB.wav",
+      "duration_sec": 9.91,
+      "note_count": 48,
+      "unique_pitch_classes": 6,
+      "pitch_4gram_repetition_ratio": 0.5111,
+      "max_4gram_repeats": 6,
+      "velocity_std": 4.31,
+      "monotone_or_loop_flag": false
+    }
+  },
+  "audio_render_mode_b_humanized": {
+    "requested": 11,
+    "midi_valid": 11,
+    "wav_rendered": 11,
+    "fluidsynth_available": true,
+    "renderer": "fluidsynth",
+    "humanizer_used": true,
+    "out_dir": "raw_data\\stage04_5_out\\ablation_samples_mode_b"
+  }
+}
