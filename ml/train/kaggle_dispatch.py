@@ -82,6 +82,32 @@ def main() -> int:
         )
         return 0
 
+    if mode == "04_5_harmonia_reeval":
+        out_dir = work_dir / "ablation_out"
+        _run_cmd(
+            [
+                sys.executable,
+                "-u",
+                "-m",
+                "ml.eval.run_harmonia_eval",
+                "--mode",
+                "ablation",
+                "--shards_dir",
+                str(shards_dir),
+                "--out_dir",
+                str(out_dir),
+                "--hf_checkpoint_repo",
+                HF_CHECKPOINT_REPO,
+                "--hf_subdir",
+                "harmonia_s3_polish/best",
+                *no_hf_flag,
+            ],
+            cwd=repo_dir,
+        )
+        shutil.copy2(out_dir / "harmonia_ablation_decoding.json", work_dir / "harmonia_ablation_decoding.json")
+        _zip_dir(out_dir / "ablation_samples_mode_b", work_dir / "stage04_5_ablation_samples.zip")
+        return 0
+
     if mode == "04a_groove":
         out_dir = work_dir / "groove_out"
         _run_cmd(

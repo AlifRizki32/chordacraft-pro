@@ -3,9 +3,12 @@ use crate::codec::{
     DrumPiece, OutOfRangePolicy, PianoPiece,
 };
 use crate::grammar::{GrammarConfig, GrammarEngine};
-use crate::midi::{midi_bytes_to_piano_piece, piano_piece_to_midi_bytes, project_to_multitrack_midi};
+use crate::midi::{
+    midi_bytes_to_piano_piece, piano_piece_to_humanized_midi_bytes, piano_piece_to_midi_bytes,
+    project_to_multitrack_midi,
+};
 use crate::sampler::{Sampler, SamplerConfig};
-use crate::vocab::{vocab, TimeSig};
+use crate::vocab::{vocab, HarmoniaToken, TimeSig};
 use std::collections::HashMap;
 use wasm_bindgen::prelude::*;
 
@@ -93,6 +96,17 @@ pub fn import_piano_midi_json(midi_bytes: &[u8]) -> Result<String, JsValue> {
 }
 
 #[wasm_bindgen]
+pub fn export_humanized_piano_midi_bytes(
+    piece_json: &str,
+    seed: u64,
+    max_jitter_ms: f32,
+) -> Result<Vec<u8>, JsValue> {
+    let piece: PianoPiece =
+        serde_json::from_str(piece_json).map_err(|e| JsValue::from_str(&e.to_string()))?;
+    Ok(piano_piece_to_humanized_midi_bytes(&piece, seed, max_jitter_ms))
+}
+
+#[wasm_bindgen]
 pub struct WasmGrammarSampler {
     engine: GrammarEngine,
     sampler: Sampler,
@@ -119,11 +133,12 @@ impl WasmGrammarSampler {
             max_polyphony,
             hand_range: None,
             scale_lock: None,
+            chord_guidance_lambda: 0.0,
         };
         let scfg = SamplerConfig {
             temperature,
             top_p,
-            repetition_penalty: 1.05,
+            repetition_penalty: 1.12,
             seed,
         };
         Self {
@@ -142,9 +157,11 @@ impl WasmGrammarSampler {
         self.engine
             .advance(tok)
             .map_err(|e| JsValue::from_str(&e.to_string()))?;
-        self.recent.push(tok);
-        if self.recent.len() > 64 {
-            self.recent.remove(0);
+        if matches!(vocab().harmonia.parse(tok), Some(HarmoniaToken::Pitch(_))) {
+            self.recent.push(tok);
+            if self.recent.len() > 24 {
+                self.recent.remove(0);
+            }
         }
         Ok(tok)
     }

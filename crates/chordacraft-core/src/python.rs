@@ -2,13 +2,17 @@ use crate::codec::{
     decode_groove, decode_harmonia, encode_groove, encode_harmonia, max_safe_transposition_range,
     transpose_harmonia_tokens, DrumPiece, OutOfRangePolicy, PianoPiece,
 };
+use crate::grammar::{DecodePhase, GrammarConfig, GrammarEngine};
 use crate::midi::{
-    midi_bytes_to_piano_piece, piano_piece_to_midi_bytes, project_to_multitrack_midi,
+    midi_bytes_to_piano_piece, piano_piece_to_humanized_midi_bytes, piano_piece_to_midi_bytes,
+    project_to_multitrack_midi,
 };
 use crate::ngram::extract_4bar_ngram_hashes;
-use crate::vocab::vocab;
+use crate::sampler::{Sampler, SamplerConfig};
+use crate::vocab::{vocab, HarmoniaToken, TimeSig};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+use std::collections::HashMap;
 
 #[pyfunction]
 fn harmonia_vocab_size() -> usize {
@@ -117,6 +121,17 @@ fn harmonia_tokens_to_midi_bytes(tokens: Vec<u16>) -> PyResult<Vec<u8>> {
 }
 
 #[pyfunction]
+#[pyo3(signature = (tokens, seed=42, max_jitter_ms=8.0))]
+fn harmonia_tokens_to_humanized_midi_bytes(
+    tokens: Vec<u16>,
+    seed: u64,
+    max_jitter_ms: f32,
+) -> PyResult<Vec<u8>> {
+    let piece = decode_harmonia(&tokens).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(piano_piece_to_humanized_midi_bytes(&piece, seed, max_jitter_ms))
+}
+
+#[pyfunction]
 fn groove_tokens_to_midi_bytes(tokens: Vec<u16>) -> PyResult<Vec<u8>> {
     let piece = decode_groove(&tokens).map_err(|e| PyValueError::new_err(e.to_string()))?;
     Ok(project_to_multitrack_midi(None, Some(&piece)))
@@ -125,6 +140,116 @@ fn groove_tokens_to_midi_bytes(tokens: Vec<u16>) -> PyResult<Vec<u8>> {
 #[pyfunction]
 fn compute_4bar_ngram_hashes(tokens: Vec<u16>) -> Vec<u64> {
     extract_4bar_ngram_hashes(&tokens)
+}
+
+#[pyclass]
+pub struct PyGrammarSampler {
+    engine: GrammarEngine,
+    sampler: Sampler,
+    recent_pitches: Vec<u16>,
+}
+
+#[pymethods]
+impl PyGrammarSampler {
+    #[new]
+    #[pyo3(signature = (
+        target_bars=8,
+        is_fim=false,
+        time_sig_str="4/4",
+        chord_plan=None,
+        max_polyphony=8,
+        hand_range=None,
+        scale_lock=None,
+        chord_guidance_lambda=0.0,
+        temperature=0.75,
+        top_p=0.90,
+        repetition_penalty=1.12,
+        seed=42
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        target_bars: usize,
+        is_fim: bool,
+        time_sig_str: &str,
+        chord_plan: Option<Vec<(usize, u8, u16)>>,
+        max_polyphony: u8,
+        hand_range: Option<(u8, u8)>,
+        scale_lock: Option<(u8, bool, f32)>,
+        chord_guidance_lambda: f32,
+        temperature: f32,
+        top_p: f32,
+        repetition_penalty: f32,
+        seed: u64,
+    ) -> Self {
+        let mut plan_map = HashMap::new();
+        if let Some(entries) = chord_plan {
+            for (b, pos, cid) in entries {
+                plan_map.insert((b, pos), cid);
+            }
+        }
+        let cfg = GrammarConfig {
+            target_bars,
+            is_fim,
+            time_sig: TimeSig::from_str(time_sig_str).unwrap_or(TimeSig::FourFour),
+            chord_plan: plan_map,
+            max_polyphony,
+            hand_range,
+            scale_lock,
+            chord_guidance_lambda,
+        };
+        let scfg = SamplerConfig {
+            temperature,
+            top_p,
+            repetition_penalty,
+            seed,
+        };
+        Self {
+            engine: GrammarEngine::new(cfg),
+            sampler: Sampler::new(scfg),
+            recent_pitches: Vec::new(),
+        }
+    }
+
+    fn feed_prefix(&mut self, tokens: Vec<u16>) -> usize {
+        let bars = self.engine.sync_from_prefix(&tokens);
+        let hv = &vocab().harmonia;
+        for &tok in &tokens {
+            if matches!(hv.parse(tok), Some(HarmoniaToken::Pitch(_))) {
+                self.recent_pitches.push(tok);
+                if self.recent_pitches.len() > 24 {
+                    self.recent_pitches.remove(0);
+                }
+            }
+        }
+        bars
+    }
+
+    fn step(&mut self, mut logits: Vec<f32>) -> PyResult<u16> {
+        self.engine.apply_mask(&mut logits);
+        let tok = self
+            .sampler
+            .sample(&mut logits, &self.recent_pitches)
+            .ok_or_else(|| PyValueError::new_err("no legal token left to sample"))?;
+        self.engine
+            .advance(tok)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let hv = &vocab().harmonia;
+        if matches!(hv.parse(tok), Some(HarmoniaToken::Pitch(_))) {
+            self.recent_pitches.push(tok);
+            if self.recent_pitches.len() > 24 {
+                self.recent_pitches.remove(0);
+            }
+        }
+        Ok(tok)
+    }
+
+    fn is_finished(&self) -> bool {
+        self.engine.phase == DecodePhase::Finished
+    }
+
+    fn bars_started(&self) -> usize {
+        self.engine.bars_started
+    }
 }
 
 #[pymodule]
@@ -146,7 +271,9 @@ fn chordacraft_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(midi_bytes_to_harmonia_json, m)?)?;
     m.add_function(wrap_pyfunction!(harmonia_json_to_midi_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(harmonia_tokens_to_midi_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(harmonia_tokens_to_humanized_midi_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(groove_tokens_to_midi_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(compute_4bar_ngram_hashes, m)?)?;
+    m.add_class::<PyGrammarSampler>()?;
     Ok(())
 }

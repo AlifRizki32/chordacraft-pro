@@ -304,7 +304,7 @@ pub struct HumanizedNote {
     pub velocity: u8,
 }
 
-/// Applies bounded ±10 ms micro-timing humanization and subtle velocity curve
+/// Applies bounded ±10 ms micro-timing humanization and metrical velocity expression
 /// for browser/WAV playback without altering underlying symbolic scores.
 pub fn humanize_piano_notes(
     piece: &PianoPiece,
@@ -324,8 +324,17 @@ pub fn humanize_piano_notes(
         for n in &bar.notes {
             let base_onset = bar_start + f32::from(n.pos) * ms_per_pos;
             let jitter = rng.gen_range(-jitter_lim..=jitter_lim);
-            let vel_delta = rng.gen_range(-4i16..=4i16);
-            let vel = (i16::from(n.velocity) + vel_delta).clamp(1, 127) as u8;
+            let beat_accent: i16 = if n.pos == 0 {
+                7
+            } else if n.pos == 24 {
+                3
+            } else if n.pos % 12 != 0 {
+                -3
+            } else {
+                0
+            };
+            let vel_delta = rng.gen_range(-5i16..=5i16);
+            let vel = (i16::from(n.velocity) + beat_accent + vel_delta).clamp(1, 127) as u8;
             out.push(HumanizedNote {
                 onset_ms: (base_onset + jitter).max(0.0),
                 duration_ms: (f32::from(n.duration_ticks) * ms_per_pos).max(15.0),
@@ -335,4 +344,50 @@ pub fn humanize_piano_notes(
         }
     }
     out
+}
+
+/// Renders a `PianoPiece` directly to Standard MIDI File bytes with expressive humanization.
+pub fn piano_piece_to_humanized_midi_bytes(
+    piece: &PianoPiece,
+    seed: u64,
+    max_jitter_ms: f32,
+) -> Vec<u8> {
+    let tempo_bpm = piece.header.tempo_bpm.max(40);
+    let ts = TimeSig::from_str(&piece.header.time_sig_str).unwrap_or(TimeSig::FourFour);
+    let mut tracks: Vec<Track<'static>> = vec![build_meta_track(tempo_bpm, ts)];
+    let humanized = humanize_piano_notes(piece, seed, max_jitter_ms);
+
+    let mut abs = Vec::with_capacity(humanized.len() * 2 + 1);
+    abs.push((
+        0u32,
+        0u8,
+        MidiMessage::ProgramChange {
+            program: u7::from(0),
+        },
+    ));
+    let ticks_per_ms = (f32::from(PPQN) * f32::from(tempo_bpm)) / 60_000.0f32;
+    for hn in humanized {
+        let start = (hn.onset_ms * ticks_per_ms).round().max(0.0) as u32;
+        let dur_ticks = ((hn.duration_ms * ticks_per_ms).round() as u32).max(20);
+        let key = u7::from(hn.pitch.clamp(21, 108));
+        let vel = u7::from(hn.velocity.clamp(1, 127));
+        abs.push((start, 0u8, MidiMessage::NoteOn { key, vel }));
+        abs.push((
+            start + dur_ticks,
+            0u8,
+            MidiMessage::NoteOff {
+                key,
+                vel: u7::from(0),
+            },
+        ));
+    }
+    tracks.push(events_from_abs_ch(abs));
+
+    let smf = Smf {
+        header: Header::new(Format::Parallel, Timing::Metrical(u15::from(PPQN))),
+        tracks,
+    };
+    let mut bytes = Vec::new();
+    smf.write_std(&mut bytes).expect("write humanized SMF into Vec<u8>");
+    bytes
 }

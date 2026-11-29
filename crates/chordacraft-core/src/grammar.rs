@@ -1,4 +1,4 @@
-use crate::vocab::{vocab, HarmoniaToken, TimeSig};
+use crate::vocab::{vocab, ChordQuality, HarmoniaToken, TimeSig};
 use std::collections::HashMap;
 use std::fmt;
 
@@ -28,6 +28,8 @@ pub struct GrammarConfig {
     pub hand_range: Option<(u8, u8)>,
     /// `(key_root, is_minor, penalty_lambda)` subtracted from out-of-scale pitches.
     pub scale_lock: Option<(u8, bool, f32)>,
+    /// Soft penalty subtracted from non-chord-tone pitches while `active_chord` is set.
+    pub chord_guidance_lambda: f32,
 }
 
 impl Default for GrammarConfig {
@@ -40,7 +42,20 @@ impl Default for GrammarConfig {
             max_polyphony: 8,
             hand_range: None,
             scale_lock: None,
+            chord_guidance_lambda: 0.0,
         }
+    }
+}
+
+fn chord_tone_intervals(q: ChordQuality) -> &'static [u8] {
+    match q {
+        ChordQuality::Maj => &[0, 4, 7],
+        ChordQuality::Min => &[0, 3, 7],
+        ChordQuality::Dom7 => &[0, 4, 7, 10],
+        ChordQuality::Maj7 => &[0, 4, 7, 11],
+        ChordQuality::Min7 => &[0, 3, 7, 10],
+        ChordQuality::Dim => &[0, 3, 6],
+        ChordQuality::Sus4 => &[0, 5, 7],
     }
 }
 
@@ -63,6 +78,7 @@ pub struct GrammarEngine {
     pub bars_started: usize,
     pub chord_at_bar_start_emitted: bool,
     pub half_chord_emitted: bool,
+    pub active_chord: Option<(u8, ChordQuality)>,
 }
 
 impl GrammarEngine {
@@ -73,6 +89,7 @@ impl GrammarEngine {
             bars_started: 0,
             chord_at_bar_start_emitted: false,
             half_chord_emitted: false,
+            active_chord: None,
         }
     }
 
@@ -116,6 +133,14 @@ impl GrammarEngine {
                     };
                     if !in_scale {
                         val -= lambda.abs();
+                    }
+                }
+                if self.config.chord_guidance_lambda > 0.0 {
+                    if let Some((c_root, c_qual)) = self.active_chord {
+                        let c_rel = ((p as i16 - c_root as i16).rem_euclid(12)) as u8;
+                        if !chord_tone_intervals(c_qual).contains(&c_rel) {
+                            val -= self.config.chord_guidance_lambda.abs();
+                        }
                     }
                 }
                 logits[pid as usize] = val;
@@ -230,6 +255,7 @@ impl GrammarEngine {
                 self.bars_started += 1;
                 self.chord_at_bar_start_emitted = false;
                 self.half_chord_emitted = false;
+                self.active_chord = None;
                 self.phase = DecodePhase::AfterBar;
                 Ok(())
             }
@@ -245,11 +271,18 @@ impl GrammarEngine {
                 self.phase = DecodePhase::Finished;
                 Ok(())
             }
-            (
-                DecodePhase::AfterBar,
-                HarmoniaToken::Chord { .. } | HarmoniaToken::ChordNone,
-            ) if !self.chord_at_bar_start_emitted => {
+            (DecodePhase::AfterBar, HarmoniaToken::Chord { root, quality })
+                if !self.chord_at_bar_start_emitted =>
+            {
                 self.chord_at_bar_start_emitted = true;
+                self.active_chord = Some((root, quality));
+                Ok(())
+            }
+            (DecodePhase::AfterBar, HarmoniaToken::ChordNone)
+                if !self.chord_at_bar_start_emitted =>
+            {
+                self.chord_at_bar_start_emitted = true;
+                self.active_chord = None;
                 Ok(())
             }
             (DecodePhase::AfterBar, HarmoniaToken::Pos(p))
@@ -258,11 +291,19 @@ impl GrammarEngine {
                 self.phase = DecodePhase::AfterPos(p);
                 Ok(())
             }
-            (
-                DecodePhase::AfterPos(pos),
-                HarmoniaToken::Chord { .. } | HarmoniaToken::ChordNone,
-            ) if !self.half_chord_emitted => {
+            (DecodePhase::AfterPos(pos), HarmoniaToken::Chord { root, quality })
+                if !self.half_chord_emitted =>
+            {
                 self.half_chord_emitted = true;
+                self.active_chord = Some((root, quality));
+                self.phase = DecodePhase::AfterHalfChord(pos);
+                Ok(())
+            }
+            (DecodePhase::AfterPos(pos), HarmoniaToken::ChordNone)
+                if !self.half_chord_emitted =>
+            {
+                self.half_chord_emitted = true;
+                self.active_chord = None;
                 self.phase = DecodePhase::AfterHalfChord(pos);
                 Ok(())
             }
@@ -313,6 +354,7 @@ impl GrammarEngine {
                 self.bars_started += 1;
                 self.chord_at_bar_start_emitted = false;
                 self.half_chord_emitted = false;
+                self.active_chord = None;
                 self.phase = DecodePhase::AfterBar;
                 Ok(())
             }
@@ -333,5 +375,29 @@ impl GrammarEngine {
                 self.phase, tok
             ))),
         }
+    }
+
+    /// Synchronizes `GrammarEngine` state from a continuation or FIM prompt prefix.
+    pub fn sync_from_prefix(&mut self, prefix: &[u16]) -> usize {
+        let hv = &vocab().harmonia;
+        let start_idx = if self.config.is_fim {
+            prefix
+                .iter()
+                .position(|&t| t == hv.fim_mid_id)
+                .map(|i| i + 1)
+                .unwrap_or(prefix.len())
+        } else {
+            prefix
+                .iter()
+                .position(|&t| t == hv.bar_id)
+                .unwrap_or(prefix.len())
+        };
+        if start_idx >= prefix.len() {
+            return self.bars_started;
+        }
+        for &tok in &prefix[start_idx..] {
+            let _ = self.advance(tok);
+        }
+        self.bars_started
     }
 }

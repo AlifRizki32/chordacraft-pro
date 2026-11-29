@@ -40,8 +40,16 @@ impl Sampler {
 
         if self.config.repetition_penalty > 1.0 {
             let p = self.config.repetition_penalty;
+            let mut seen = [false; 512];
             for &tid in recent_tokens {
-                if let Some(slot) = logits.get_mut(tid as usize) {
+                let idx = tid as usize;
+                if idx < seen.len() {
+                    if seen[idx] {
+                        continue;
+                    }
+                    seen[idx] = true;
+                }
+                if let Some(slot) = logits.get_mut(idx) {
                     if slot.is_finite() {
                         if *slot > 0.0 {
                             *slot /= p;

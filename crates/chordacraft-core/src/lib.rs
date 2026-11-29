@@ -20,8 +20,8 @@ mod tests {
     };
     use crate::grammar::{DecodePhase, GrammarConfig, GrammarEngine};
     use crate::midi::{
-        humanize_piano_notes, midi_bytes_to_piano_piece, piano_piece_to_midi_bytes,
-        project_to_multitrack_midi,
+        humanize_piano_notes, midi_bytes_to_piano_piece, piano_piece_to_humanized_midi_bytes,
+        piano_piece_to_midi_bytes, project_to_multitrack_midi,
     };
     use crate::ngram::{check_memorization, extract_4bar_ngram_hashes};
     use crate::sampler::{Sampler, SamplerConfig};
@@ -291,6 +291,7 @@ mod tests {
             max_polyphony: 4,
             hand_range: Some((48, 72)),
             scale_lock: Some((0, false, 6.0)),
+            chord_guidance_lambda: 0.0,
         };
 
         let mut engine = GrammarEngine::new(cfg.clone());
@@ -346,6 +347,7 @@ mod tests {
                 max_polyphony: 5,
                 hand_range: Some((36, 84)),
                 scale_lock: Some(((seq_idx % 12) as u8, seq_idx % 2 == 0, 3.0)),
+                chord_guidance_lambda: 0.0,
             };
             let mut eng = GrammarEngine::new(fcfg);
             let mut sampler = Sampler::new(SamplerConfig {
@@ -506,5 +508,48 @@ mod tests {
             let enc = encode_groove(&gv.piece);
             assert_eq!(enc, gv.tokens, "groove encode mismatch at idx {idx}");
         }
+    }
+
+    #[test]
+    fn test_chord_guidance_prefix_sync_and_humanized_midi() {
+        let hv = &vocab().harmonia;
+        let cfg = GrammarConfig {
+            target_bars: 4,
+            is_fim: false,
+            time_sig: TimeSig::FourFour,
+            chord_plan: HashMap::new(),
+            max_polyphony: 8,
+            hand_range: None,
+            scale_lock: None,
+            chord_guidance_lambda: 2.0,
+        };
+        let mut eng = GrammarEngine::new(cfg);
+        let prefix = vec![
+            hv.bos_id,
+            hv.task_cont_id,
+            hv.key_id(0, false),
+            hv.density_id(2),
+            hv.timesig_id(TimeSig::FourFour),
+            hv.tempo_id(120),
+            hv.bar_id,
+            hv.chord_id(0, ChordQuality::Maj),
+            hv.pos_id(0).unwrap(),
+        ];
+        let bars = eng.sync_from_prefix(&prefix);
+        assert_eq!(bars, 1);
+        assert_eq!(eng.active_chord, Some((0, ChordQuality::Maj)));
+
+        let mut logits = vec![0.0f32; hv.len()];
+        eng.apply_mask(&mut logits);
+        let c4 = logits[hv.pitch_id(60).unwrap() as usize];
+        let f_sharp4 = logits[hv.pitch_id(66).unwrap() as usize];
+        assert!((c4 - 0.0).abs() < 1e-6);
+        assert!((f_sharp4 + 2.0).abs() < 1e-6);
+
+        let piece = sample_piano_piece();
+        let h_bytes = piano_piece_to_humanized_midi_bytes(&piece, 99, 8.0);
+        assert!(h_bytes.starts_with(b"MThd"));
+        let reparsed = midi_bytes_to_piano_piece(&h_bytes).expect("reparse humanized SMF");
+        assert_eq!(reparsed.bars.len(), 2);
     }
 }

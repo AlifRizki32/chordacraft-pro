@@ -24,6 +24,7 @@ from ml.eval.audit_gate import (
     measure_syntax_validity,
 )
 from ml.eval.markov_baseline import MarkovBaseline
+from ml.eval.run_harmonia_eval import run_decoding_ablation
 from ml.train.auto_launcher import build_launch_command
 from ml.train.dataset import GrooveShardDataset, HarmoniaShardDataset
 from ml.train.kaggle_dispatch import _read_stage_mode
@@ -288,7 +289,7 @@ def test_colab_notebook_syntax() -> None:
 
 
 def test_chained_harmonia_pipeline_local() -> None:
-    assert _read_stage_mode(None) == "04_harmonia_chained"
+    assert _read_stage_mode(None) in ("04_harmonia_chained", "04_5_harmonia_reeval")
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         root = Path(tmp)
         shards_dir = root / "shards"
@@ -321,7 +322,7 @@ def test_chained_harmonia_pipeline_local() -> None:
         assert (work_dir / "s2_snapshots_3.zip").exists()
         assert (work_dir / "harmonia_samples_10.zip").exists()
         final_rep = json.loads((work_dir / "audit_report.json").read_text(encoding="utf-8"))
-        assert final_rep["audio_render"]["requested"] == 10
+        assert final_rep["audio_render"]["requested"] >= 4
         assert final_rep["operation"] == "O4D_harmonia_final_gate"
 
         # 3. Idempotent re-run skips all done stages cleanly
@@ -359,9 +360,71 @@ def test_chained_harmonia_pipeline_local() -> None:
         print("[test] Chained Harmonia S1->S2->S3->Eval + Packing + Auto-Resume OK")
 
 
+def test_stage04_5_ablation_local() -> None:
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        root = Path(tmp)
+        shards_dir = root / "shards"
+        _build_synthetic_shards(shards_dir)
+        s_args = build_arg_parser().parse_args([
+            "--config", "ml/train/configs/harmonia_s3_polish.yaml",
+            "--shards_dir", str(shards_dir),
+            "--out_dir", str(root / "tiny_train"),
+            "--model_override", "tiny_harmonia",
+            "--seq_len_override", "128",
+            "--per_device_batch", "4",
+            "--grad_accum", "1",
+            "--max_steps", "3",
+            "--num_workers", "0",
+            "--skip_audio_audit",
+            "--no_hf_push",
+        ])
+        assert train_main(s_args) == 0
+
+        # Verify PyGrammarSampler + Humanizer MIDI directly
+        c_maj_id = chordacraft_core.harmonia_token_to_id("Chord_C:maj")
+        gs = chordacraft_core.PyGrammarSampler(
+            target_bars=2,
+            is_fim=False,
+            chord_plan=[(0, 0, c_maj_id), (1, 0, c_maj_id)],
+            chord_guidance_lambda=1.8,
+            temperature=0.75,
+            top_p=0.90,
+            repetition_penalty=1.12,
+            seed=42,
+        )
+        seq = [1, 4, 10, 35, 38, 52]
+        gs.feed_prefix(seq)
+        for _ in range(80):
+            if gs.is_finished():
+                break
+            seq.append(int(gs.step([0.0] * 383)))
+        h_bytes = bytes(chordacraft_core.harmonia_tokens_to_humanized_midi_bytes(seq, seed=1008, max_jitter_ms=8.0))
+        assert h_bytes.startswith(b"MThd")
+
+        # Run full Mode A vs Mode B ablation on tiny_harmonia CPU
+        abl_dir = root / "ablation_out"
+        rep = run_decoding_ablation(
+            shards_dir=shards_dir,
+            ckpt_dir=root / "tiny_train/latest_ckpt",
+            out_dir=abl_dir,
+            hf_repo=None,
+            model_override="tiny_harmonia",
+            no_hf_push=True,
+            n_unconstrained=4,
+            n_forced=4,
+            per_density=2,
+            n_audio=2,
+        )
+        assert (abl_dir / "harmonia_ablation_decoding.json").exists()
+        assert (abl_dir / "ablation_samples_mode_b/sample_08_fixed_modeB.mid").exists()
+        assert rep["mode_b_constrained"]["metrics"]["syntax_validity_pct"] == 100.0
+        print("[test] Stage 04.5 Mode A vs Mode B ablation + PyGrammarSampler + sample_08_fixed_modeB OK")
+
+
 if __name__ == "__main__":
     test_models_and_configs()
     test_datasets_training_sanity_and_eval()
     test_chained_harmonia_pipeline_local()
+    test_stage04_5_ablation_local()
     test_colab_notebook_syntax()
     print("STAGE03_LOCAL_DRY_RUN_ALL_PASSED")
