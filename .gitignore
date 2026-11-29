@@ -52,6 +52,7 @@ probe_gpu_report.json
 target/
 pkg/
 *.wasm
+!web/src/wasm/*.wasm
 __pycache__/
 *.py[cod]
 .venv/
@@ -60,6 +61,7 @@ venv/
 .pytest_cache/
 node_modules/
 web/dist/
+web/public/ort/
 .wrangler/
 
 # OS & editor junk

@@ -1,0 +1,286 @@
+{
+  "schema_version": "1.0.0",
+  "release_version": "1.0.0",
+  "git_commit": "48f3c75",
+  "generated_at_utc": "2026-11-29T20:59:30Z",
+  "repo_id": "Jamaludinnnnm/chordacraft-onnx",
+  "base_resolve_url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main",
+  "default_bundle": {
+    "desktop_high_ram": [
+      "harmonia-fp16",
+      "groove-int8"
+    ],
+    "desktop_standard": [
+      "harmonia-int8",
+      "groove-int8"
+    ],
+    "mobile": [
+      "harmonia-int8",
+      "groove-int8"
+    ]
+  },
+  "vocab": {
+    "filename": "vocab.json",
+    "size_bytes": 15157,
+    "sha256": "5816afbaf90816cfbba16307247444ee44b30c236d7b2899cffb737deefb770e",
+    "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/vocab.json"
+  },
+  "models": {
+    "harmonia-int8": {
+      "filename": "harmonia-int8.onnx",
+      "precision": "int8_dynamic_hybrid",
+      "recommended_for": "mobile_and_desktop_wasm_default",
+      "single_file": true,
+      "size_bytes": 28462417,
+      "size_mb": 27.144,
+      "sha256": "ea0d48e6b3c2bf113e2bf43dcb511289cb3d23a8ed2a9a37c4f111b7fef75b63",
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/harmonia-int8.onnx",
+      "kv_cache": {
+        "opset_version": 17,
+        "vocab_size": 383,
+        "hidden_size": 512,
+        "num_layers": 8,
+        "num_heads": 8,
+        "num_kv_heads": 8,
+        "head_dim": 64,
+        "max_context": 2048,
+        "past_kv_dtype": "float32",
+        "past_kv_shape": [
+          "batch_size",
+          8,
+          "past_seq_len",
+          64
+        ],
+        "present_kv_shape": [
+          "batch_size",
+          8,
+          "total_seq_len",
+          64
+        ],
+        "input_names": [
+          "input_ids",
+          "position_ids",
+          "past_key_values.0.key",
+          "past_key_values.0.value",
+          "past_key_values.1.key",
+          "past_key_values.1.value",
+          "past_key_values.2.key",
+          "past_key_values.2.value",
+          "past_key_values.3.key",
+          "past_key_values.3.value",
+          "past_key_values.4.key",
+          "past_key_values.4.value",
+          "past_key_values.5.key",
+          "past_key_values.5.value",
+          "past_key_values.6.key",
+          "past_key_values.6.value",
+          "past_key_values.7.key",
+          "past_key_values.7.value"
+        ],
+        "output_names": [
+          "logits",
+          "present_key_values.0.key",
+          "present_key_values.0.value",
+          "present_key_values.1.key",
+          "present_key_values.1.value",
+          "present_key_values.2.key",
+          "present_key_values.2.value",
+          "present_key_values.3.key",
+          "present_key_values.3.value",
+          "present_key_values.4.key",
+          "present_key_values.4.value",
+          "present_key_values.5.key",
+          "present_key_values.5.value",
+          "present_key_values.6.key",
+          "present_key_values.6.value",
+          "present_key_values.7.key",
+          "present_key_values.7.value"
+        ]
+      }
+    },
+    "harmonia-fp16": {
+      "filename": "harmonia-fp16.onnx",
+      "precision": "fp16_weights_fp32_io",
+      "recommended_for": "desktop_webgpu_high_ram",
+      "single_file": true,
+      "size_bytes": 52875708,
+      "size_mb": 50.426,
+      "sha256": "f4feb59e54046aba92240af766758f492baaa14576b6bffbd7a2fa3815d2d800",
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/harmonia-fp16.onnx",
+      "kv_cache": {
+        "opset_version": 17,
+        "vocab_size": 383,
+        "hidden_size": 512,
+        "num_layers": 8,
+        "num_heads": 8,
+        "num_kv_heads": 8,
+        "head_dim": 64,
+        "max_context": 2048,
+        "past_kv_dtype": "float32",
+        "past_kv_shape": [
+          "batch_size",
+          8,
+          "past_seq_len",
+          64
+        ],
+        "present_kv_shape": [
+          "batch_size",
+          8,
+          "total_seq_len",
+          64
+        ],
+        "input_names": [
+          "input_ids",
+          "position_ids",
+          "past_key_values.0.key",
+          "past_key_values.0.value",
+          "past_key_values.1.key",
+          "past_key_values.1.value",
+          "past_key_values.2.key",
+          "past_key_values.2.value",
+          "past_key_values.3.key",
+          "past_key_values.3.value",
+          "past_key_values.4.key",
+          "past_key_values.4.value",
+          "past_key_values.5.key",
+          "past_key_values.5.value",
+          "past_key_values.6.key",
+          "past_key_values.6.value",
+          "past_key_values.7.key",
+          "past_key_values.7.value"
+        ],
+        "output_names": [
+          "logits",
+          "present_key_values.0.key",
+          "present_key_values.0.value",
+          "present_key_values.1.key",
+          "present_key_values.1.value",
+          "present_key_values.2.key",
+          "present_key_values.2.value",
+          "present_key_values.3.key",
+          "present_key_values.3.value",
+          "present_key_values.4.key",
+          "present_key_values.4.value",
+          "present_key_values.5.key",
+          "present_key_values.5.value",
+          "present_key_values.6.key",
+          "present_key_values.6.value",
+          "present_key_values.7.key",
+          "present_key_values.7.value"
+        ]
+      }
+    },
+    "groove-int8": {
+      "filename": "groove-int8.onnx",
+      "precision": "int8_dynamic_hybrid",
+      "recommended_for": "all_devices_default",
+      "single_file": true,
+      "size_bytes": 4208417,
+      "size_mb": 4.013,
+      "sha256": "55be6535137fbb0b57bc70b0ca5cdecff984a36d980d1cb695846d7079350e8f",
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/groove-int8.onnx",
+      "kv_cache": {
+        "opset_version": 17,
+        "vocab_size": 196,
+        "hidden_size": 256,
+        "num_layers": 4,
+        "num_heads": 4,
+        "num_kv_heads": 4,
+        "head_dim": 64,
+        "max_context": 1024,
+        "past_kv_dtype": "float32",
+        "past_kv_shape": [
+          "batch_size",
+          4,
+          "past_seq_len",
+          64
+        ],
+        "present_kv_shape": [
+          "batch_size",
+          4,
+          "total_seq_len",
+          64
+        ],
+        "input_names": [
+          "input_ids",
+          "position_ids",
+          "past_key_values.0.key",
+          "past_key_values.0.value",
+          "past_key_values.1.key",
+          "past_key_values.1.value",
+          "past_key_values.2.key",
+          "past_key_values.2.value",
+          "past_key_values.3.key",
+          "past_key_values.3.value"
+        ],
+        "output_names": [
+          "logits",
+          "present_key_values.0.key",
+          "present_key_values.0.value",
+          "present_key_values.1.key",
+          "present_key_values.1.value",
+          "present_key_values.2.key",
+          "present_key_values.2.value",
+          "present_key_values.3.key",
+          "present_key_values.3.value"
+        ]
+      }
+    },
+    "groove-fp16": {
+      "filename": "groove-fp16.onnx",
+      "precision": "fp16_weights_fp32_io",
+      "recommended_for": "desktop_webgpu_optional",
+      "single_file": true,
+      "size_bytes": 6978251,
+      "size_mb": 6.655,
+      "sha256": "ef46765e4c11f7a85e5251b75dea531e1724ee2b9f7e5154a647ee4edf9c18e5",
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/groove-fp16.onnx",
+      "kv_cache": {
+        "opset_version": 17,
+        "vocab_size": 196,
+        "hidden_size": 256,
+        "num_layers": 4,
+        "num_heads": 4,
+        "num_kv_heads": 4,
+        "head_dim": 64,
+        "max_context": 1024,
+        "past_kv_dtype": "float32",
+        "past_kv_shape": [
+          "batch_size",
+          4,
+          "past_seq_len",
+          64
+        ],
+        "present_kv_shape": [
+          "batch_size",
+          4,
+          "total_seq_len",
+          64
+        ],
+        "input_names": [
+          "input_ids",
+          "position_ids",
+          "past_key_values.0.key",
+          "past_key_values.0.value",
+          "past_key_values.1.key",
+          "past_key_values.1.value",
+          "past_key_values.2.key",
+          "past_key_values.2.value",
+          "past_key_values.3.key",
+          "past_key_values.3.value"
+        ],
+        "output_names": [
+          "logits",
+          "present_key_values.0.key",
+          "present_key_values.0.value",
+          "present_key_values.1.key",
+          "present_key_values.1.value",
+          "present_key_values.2.key",
+          "present_key_values.2.value",
+          "present_key_values.3.key",
+          "present_key_values.3.value"
+        ]
+      }
+    }
+  }
+}

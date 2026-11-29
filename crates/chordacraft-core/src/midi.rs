@@ -91,6 +91,30 @@ fn events_from_abs_ch(mut abs_events: Vec<(u32, u8, MidiMessage)>) -> Track<'sta
     track
 }
 
+fn build_drum_track(d_piece: &DrumPiece, ts: TimeSig) -> Track<'static> {
+    let bar_ticks = u32::from(ts.groove_positions_per_bar()) * TICKS_PER_GROOVE_POS;
+    let mut abs = Vec::new();
+    let drum_dur = TICKS_PER_GROOVE_POS * 2;
+    for (bar_idx, bar) in d_piece.bars.iter().enumerate() {
+        let bar_start = (bar_idx as u32) * bar_ticks;
+        for hit in &bar.hits {
+            let start = bar_start + u32::from(hit.pos) * TICKS_PER_GROOVE_POS;
+            let key = u7::from(hit.gm_pitch.clamp(21, 108));
+            let vel = u7::from(hit.velocity.clamp(1, 127));
+            abs.push((start, 9u8, MidiMessage::NoteOn { key, vel }));
+            abs.push((
+                start + drum_dur,
+                9u8,
+                MidiMessage::NoteOff {
+                    key,
+                    vel: u7::from(0),
+                },
+            ));
+        }
+    }
+    events_from_abs_ch(abs)
+}
+
 pub fn piano_piece_to_midi_bytes(piece: &PianoPiece) -> Vec<u8> {
     project_to_multitrack_midi(Some(piece), None)
 }
@@ -142,27 +166,7 @@ pub fn project_to_multitrack_midi(
     }
 
     if let Some(d_piece) = drums {
-        let bar_ticks = u32::from(ts.groove_positions_per_bar()) * TICKS_PER_GROOVE_POS;
-        let mut abs = Vec::new();
-        let drum_dur = TICKS_PER_GROOVE_POS * 2;
-        for (bar_idx, bar) in d_piece.bars.iter().enumerate() {
-            let bar_start = (bar_idx as u32) * bar_ticks;
-            for hit in &bar.hits {
-                let start = bar_start + u32::from(hit.pos) * TICKS_PER_GROOVE_POS;
-                let key = u7::from(hit.gm_pitch.clamp(21, 108));
-                let vel = u7::from(hit.velocity.clamp(1, 127));
-                abs.push((start, 9u8, MidiMessage::NoteOn { key, vel }));
-                abs.push((
-                    start + drum_dur,
-                    9u8,
-                    MidiMessage::NoteOff {
-                        key,
-                        vel: u7::from(0),
-                    },
-                ));
-            }
-        }
-        tracks.push(events_from_abs_ch(abs));
+        tracks.push(build_drum_track(d_piece, ts));
     }
 
     let _ = events_from_abs;
@@ -346,17 +350,13 @@ pub fn humanize_piano_notes(
     out
 }
 
-/// Renders a `PianoPiece` directly to Standard MIDI File bytes with expressive humanization.
-pub fn piano_piece_to_humanized_midi_bytes(
+fn build_humanized_piano_track(
     piece: &PianoPiece,
+    tempo_bpm: u16,
     seed: u64,
     max_jitter_ms: f32,
-) -> Vec<u8> {
-    let tempo_bpm = piece.header.tempo_bpm.max(40);
-    let ts = TimeSig::from_str(&piece.header.time_sig_str).unwrap_or(TimeSig::FourFour);
-    let mut tracks: Vec<Track<'static>> = vec![build_meta_track(tempo_bpm, ts)];
+) -> Track<'static> {
     let humanized = humanize_piano_notes(piece, seed, max_jitter_ms);
-
     let mut abs = Vec::with_capacity(humanized.len() * 2 + 1);
     abs.push((
         0u32,
@@ -381,13 +381,53 @@ pub fn piano_piece_to_humanized_midi_bytes(
             },
         ));
     }
-    tracks.push(events_from_abs_ch(abs));
+    events_from_abs_ch(abs)
+}
+
+/// Renders a `PianoPiece` directly to Standard MIDI File bytes with expressive humanization.
+pub fn piano_piece_to_humanized_midi_bytes(
+    piece: &PianoPiece,
+    seed: u64,
+    max_jitter_ms: f32,
+) -> Vec<u8> {
+    project_to_humanized_multitrack_midi(Some(piece), None, seed, max_jitter_ms)
+}
+
+/// Renders combined humanized Piano (channel 0) and Drum Groove (channel 9) tracks into Format 1 SMF.
+pub fn project_to_humanized_multitrack_midi(
+    piano: Option<&PianoPiece>,
+    drums: Option<&DrumPiece>,
+    seed: u64,
+    max_jitter_ms: f32,
+) -> Vec<u8> {
+    let tempo_bpm = piano
+        .map(|p| p.header.tempo_bpm)
+        .or_else(|| drums.map(|d| d.header.tempo_bpm))
+        .unwrap_or(120)
+        .max(40);
+    let ts = piano
+        .and_then(|p| TimeSig::from_str(&p.header.time_sig_str))
+        .or_else(|| drums.and_then(|d| TimeSig::from_str(&d.header.time_sig_str)))
+        .unwrap_or(TimeSig::FourFour);
+
+    let mut tracks: Vec<Track<'static>> = vec![build_meta_track(tempo_bpm, ts)];
+    if let Some(p_piece) = piano {
+        tracks.push(build_humanized_piano_track(
+            p_piece,
+            tempo_bpm,
+            seed,
+            max_jitter_ms,
+        ));
+    }
+    if let Some(d_piece) = drums {
+        tracks.push(build_drum_track(d_piece, ts));
+    }
 
     let smf = Smf {
         header: Header::new(Format::Parallel, Timing::Metrical(u15::from(PPQN))),
         tracks,
     };
     let mut bytes = Vec::new();
-    smf.write_std(&mut bytes).expect("write humanized SMF into Vec<u8>");
+    smf.write_std(&mut bytes).expect("write humanized multitrack SMF into Vec<u8>");
     bytes
 }

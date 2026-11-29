@@ -1,0 +1,569 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { StudioAudioEngine, barDurationSeconds, renderProjectToWavBlob, PianoSourceKind } from './audio/audioEngine';
+import { AiControlPanel } from './components/AiControlPanel';
+import { DrumGridCanvas } from './components/DrumGridCanvas';
+import { PianoRollCanvas } from './components/PianoRollCanvas';
+import { TransportBar } from './components/TransportBar';
+import { STARTER_PRESETS, parseChordTokenString } from './data/presets';
+import {
+  exportProjectJsonFile,
+  loadProjectFromIndexedDb,
+  saveProjectToIndexedDb,
+  triggerBlobDownload,
+} from './storage/projectDb';
+import {
+  AiMode,
+  DownloadProgress,
+  DrumPiece,
+  GenerationTelemetry,
+  MixerState,
+  PianoBar,
+  PrecisionBundle,
+  StudioProject,
+  TimeSigStr,
+} from './types/music';
+import { AiWorkerClient } from './workers/aiClient';
+
+const PX_PER_BAR = 240;
+
+export const App: React.FC = () => {
+  const [project, setProject] = useState<StudioProject>(() => STARTER_PRESETS[0].build());
+  const [undoStack, setUndoStack] = useState<StudioProject[]>([]);
+
+  // Transport & Playback state
+  const [isPlaying, setIsPlaying] = useState(false);
+  const [loop, setLoop] = useState(true);
+  const [barBeatLabel, setBarBeatLabel] = useState('01:1');
+  const [isExportingWav, setIsExportingWav] = useState(false);
+  const [pianoSource, setPianoSource] = useState<PianoSourceKind>('Warm Synth');
+
+  // AI Worker state
+  const [aiMode, setAiMode] = useState<AiMode>('chords_to_piano');
+  const [precision, setPrecision] = useState<PrecisionBundle>('int8');
+  const [targetBars, setTargetBars] = useState<number>(4);
+  const [density, setDensity] = useState<number>(2);
+  const [temperature, setTemperature] = useState<number>(0.75);
+  const [chordGuidanceLambda, setChordGuidanceLambda] = useState<number>(1.8);
+  const [infillStartBar, setInfillStartBar] = useState<number>(1);
+  const [infillEndBar, setInfillEndBar] = useState<number>(2);
+  const [grooveStyleIdx, setGrooveStyleIdx] = useState<number>(6); // pop
+  const [grooveFillBar, setGrooveFillBar] = useState<number>(3);
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null);
+  const [telemetry, setTelemetry] = useState<GenerationTelemetry | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [cachedModels, setCachedModels] = useState<string[]>([]);
+  const [crossOriginIsolated, setCrossOriginIsolated] = useState<boolean>(
+    typeof self !== 'undefined' ? Boolean(self.crossOriginIsolated) : false,
+  );
+  const [wasmThreads, setWasmThreads] = useState<number>(1);
+  const [webGpuAvailable, setWebGpuAvailable] = useState<boolean>(false);
+
+  // Synced horizontal scroll across Chord Track, Piano Roll, and Drum Grid
+  const [scrollLeft, setScrollLeft] = useState(0);
+
+  const audioRef = useRef<StudioAudioEngine | null>(null);
+  const aiClientRef = useRef<AiWorkerClient | null>(null);
+  const loadedDbRef = useRef(false);
+
+  // Initialize AudioEngine & AI Worker once
+  useEffect(() => {
+    const audio = new StudioAudioEngine();
+    audio.onPianoSourceChange = setPianoSource;
+    audioRef.current = audio;
+
+    const client = new AiWorkerClient();
+    client.onDownloadProgress = (p) => {
+      setDownloadProgress(p);
+      if (p.phase === 'ready') {
+        setCachedModels((prev) => (prev.includes(p.modelKey) ? prev : [...prev, p.modelKey]));
+      }
+    };
+    client.onCacheChanged = (keys) => setCachedModels(keys);
+    aiClientRef.current = client;
+
+    client
+      .init()
+      .then((info) => {
+        setCrossOriginIsolated(info.crossOriginIsolated);
+        setWasmThreads(info.wasmThreads);
+        setWebGpuAvailable(info.webGpuAvailable);
+        setCachedModels(info.cachedModels);
+      })
+      .catch((err) => {
+        setErrorMsg(err instanceof Error ? err.message : String(err));
+      });
+
+    void loadProjectFromIndexedDb().then((saved) => {
+      loadedDbRef.current = true;
+      if (saved && saved.piano && saved.drums) {
+        setProject(saved);
+      }
+    });
+
+    return () => {
+      audio.dispose();
+    };
+  }, []);
+
+  // Debounced IndexedDB autosave
+  useEffect(() => {
+    if (!loadedDbRef.current) return;
+    const t = setTimeout(() => {
+      void saveProjectToIndexedDb(project);
+    }, 500);
+    return () => clearTimeout(t);
+  }, [project]);
+
+  // Sync Tone.Transport whenever project or loop changes
+  const barDurationSec = useMemo(
+    () => barDurationSeconds(project.piano.header.time_sig_str, project.piano.header.tempo_bpm),
+    [project.piano.header.time_sig_str, project.piano.header.tempo_bpm],
+  );
+
+  useEffect(() => {
+    audioRef.current?.syncProject(project.piano, project.drums, project.mixer, loop);
+  }, [project.piano, project.drums, project.mixer, loop]);
+
+  // Update Bar:Beat clock while playing
+  useEffect(() => {
+    if (!isPlaying) return;
+    const beatsPerBar =
+      project.piano.header.time_sig_str === '3/4' || project.piano.header.time_sig_str === '6/8' ? 3 : 4;
+    let raf = 0;
+    const tick = () => {
+      const sec = audioRef.current?.getTransportSeconds() ?? 0;
+      const barFloat = barDurationSec > 0 ? sec / barDurationSec : 0;
+      const barNum = Math.floor(barFloat) + 1;
+      const beatNum = Math.floor((barFloat - Math.floor(barFloat)) * beatsPerBar) + 1;
+      setBarBeatLabel(`${String(barNum).padStart(2, '0')}:${beatNum}`);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [isPlaying, barDurationSec, project.piano.header.time_sig_str]);
+
+  const commitProject = useCallback((updater: (prev: StudioProject) => StudioProject, pushUndo = true) => {
+    setProject((prev) => {
+      if (pushUndo) {
+        setUndoStack((st) => [...st.slice(-24), prev]);
+      }
+      return updater(prev);
+    });
+  }, []);
+
+  const handleUndo = useCallback(() => {
+    setUndoStack((st) => {
+      if (st.length === 0) return st;
+      const last = st[st.length - 1];
+      setProject(last);
+      return st.slice(0, -1);
+    });
+  }, []);
+
+  const handleTogglePlay = useCallback(async () => {
+    const audio = audioRef.current;
+    if (!audio) return;
+    if (isPlaying) {
+      audio.pause();
+      setIsPlaying(false);
+    } else {
+      await audio.play();
+      setIsPlaying(true);
+    }
+  }, [isPlaying]);
+
+  const handleStop = useCallback(() => {
+    audioRef.current?.stop();
+    setIsPlaying(false);
+    setBarBeatLabel('01:1');
+  }, []);
+
+  // Spacebar = Play/Pause, Ctrl+Z = Undo
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        void handleTogglePlay();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleUndo();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleTogglePlay, handleUndo]);
+
+  const alignDrumsToBars = (drums: DrumPiece, count: number, bpm: number, ts: TimeSigStr): DrumPiece => {
+    const bars = Array.from({ length: count }, (_, idx) => {
+      const existing = drums.bars[idx];
+      return existing ?? { is_fill: idx === count - 1, hits: [] };
+    });
+    return {
+      header: { ...drums.header, tempo_bpm: bpm, time_sig_str: ts, bars_count: count },
+      bars,
+    };
+  };
+
+  const handleChangeBars = (bars: PianoBar[]) => {
+    commitProject((prev) => ({
+      ...prev,
+      piano: { ...prev.piano, bars },
+      drums: alignDrumsToBars(
+        prev.drums,
+        Math.max(bars.length, prev.drums.bars.length),
+        prev.piano.header.tempo_bpm,
+        prev.piano.header.time_sig_str as TimeSigStr,
+      ),
+    }), false);
+  };
+
+  const handleGenerate = async () => {
+    const client = aiClientRef.current;
+    if (!client) return;
+    setErrorMsg(null);
+    setIsGenerating(true);
+
+    // Ensure piano track has at least `targetBars` chord slots for Chords -> Piano
+    let workingPiano = project.piano;
+    if (aiMode === 'chords_to_piano' && workingPiano.bars.length !== targetBars) {
+      const padded: PianoBar[] = Array.from({ length: targetBars }, (_, i) => {
+        const src = workingPiano.bars[i % Math.max(1, workingPiano.bars.length)];
+        return src ? { chords: src.chords, notes: [] } : { chords: [], notes: [] };
+      });
+      workingPiano = { ...workingPiano, bars: padded };
+    }
+
+    const grooveTargetBars = Math.max(targetBars, project.piano.bars.length);
+    const snapshotBefore = project;
+    let pushedUndo = false;
+
+    try {
+      const res = await client.generate(
+        {
+          mode: aiMode,
+          precision,
+          piano: workingPiano,
+          drums: project.drums,
+          targetBars: aiMode === 'add_groove' ? grooveTargetBars : targetBars,
+          density,
+          temperature,
+          topP: 0.9,
+          repetitionPenalty: 1.12,
+          chordGuidanceLambda,
+          infillStartBar,
+          infillEndBar,
+          grooveStyleIdx,
+          grooveFillBar: aiMode === 'add_groove' && grooveFillBar >= grooveTargetBars ? grooveTargetBars - 1 : grooveFillBar,
+        },
+        (stream) => {
+          setTelemetry(stream.telemetry);
+          setProject((prev) => {
+            if (!pushedUndo) {
+              setUndoStack((st) => [...st.slice(-24), snapshotBefore]);
+              pushedUndo = true;
+            }
+            if (stream.piano) {
+              const bLen = Math.max(stream.piano.bars.length, prev.drums.bars.length);
+              return {
+                ...prev,
+                piano: stream.piano,
+                drums: alignDrumsToBars(
+                  prev.drums,
+                  bLen,
+                  stream.piano.header.tempo_bpm,
+                  stream.piano.header.time_sig_str as TimeSigStr,
+                ),
+              };
+            }
+            if (stream.drums) {
+              return { ...prev, drums: stream.drums };
+            }
+            return prev;
+          });
+        },
+      );
+
+      setTelemetry(res.telemetry);
+      setProject((prev) => {
+        if (!pushedUndo) {
+          setUndoStack((st) => [...st.slice(-24), snapshotBefore]);
+          pushedUndo = true;
+        }
+        if (res.piano) {
+          const bLen = res.piano.bars.length;
+          return {
+            ...prev,
+            piano: res.piano,
+            drums: alignDrumsToBars(
+              prev.drums,
+              bLen,
+              res.piano.header.tempo_bpm,
+              res.piano.header.time_sig_str as TimeSigStr,
+            ),
+          };
+        }
+        if (res.drums) {
+          return {
+            ...prev,
+            drums: res.drums,
+          };
+        }
+        return prev;
+      });
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleAutoDetectChords = async () => {
+    const client = aiClientRef.current;
+    if (!client) return;
+    try {
+      const payload = project.piano.bars.map((b) => ({
+        pitches: b.notes.map((n) => n.pitch),
+        weights: b.notes.map((n) => Math.max(1, n.duration_ticks)),
+      }));
+      const tokens = await client.detectBarChords(payload);
+      commitProject((prev) => ({
+        ...prev,
+        piano: {
+          ...prev.piano,
+          bars: prev.piano.bars.map((b, idx) => {
+            const parsed = parseChordTokenString(tokens[idx] ?? 'Chord_N');
+            return { ...b, chords: parsed.root === null ? [] : [parsed] };
+          }),
+        },
+      }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExportMidi = async () => {
+    const client = aiClientRef.current;
+    if (!client) return;
+    try {
+      const bytes = await client.exportHumanizedMidi(project.piano, project.drums, Date.now() % 100_000);
+      const blob = new Blob([bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer], {
+        type: 'audio/midi',
+      });
+      const slug = project.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'chordacraft';
+      triggerBlobDownload(blob, `${slug}.mid`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleExportWav = async () => {
+    setIsExportingWav(true);
+    setErrorMsg(null);
+    try {
+      const wavBlob = await renderProjectToWavBlob(project.piano, project.drums, project.mixer);
+      const slug = project.title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'chordacraft';
+      triggerBlobDownload(wavBlob, `${slug}.wav`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setIsExportingWav(false);
+    }
+  };
+
+  const handleImportMidi = async (file: File) => {
+    const client = aiClientRef.current;
+    if (!client) return;
+    try {
+      const buf = await file.arrayBuffer();
+      const imported = await client.importMidi(buf);
+      commitProject((prev) => ({
+        ...prev,
+        title: file.name.replace(/\.(mid|midi)$/i, ''),
+        piano: imported,
+        drums: alignDrumsToBars(
+          prev.drums,
+          Math.max(1, imported.bars.length),
+          imported.header.tempo_bpm,
+          imported.header.time_sig_str as TimeSigStr,
+        ),
+      }));
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const handleImportJson = async (file: File) => {
+    try {
+      const parsed = JSON.parse(await file.text()) as StudioProject;
+      if (!parsed.piano || !parsed.drums) throw new Error('Invalid ChordaCraft .json project');
+      commitProject(() => parsed);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  return (
+    <div className="flex h-screen flex-col overflow-hidden bg-[#0a0d14] text-slate-100">
+      <TransportBar
+        title={project.title}
+        isPlaying={isPlaying}
+        loop={loop}
+        bpm={project.piano.header.tempo_bpm}
+        timeSig={project.piano.header.time_sig_str as TimeSigStr}
+        keyRoot={project.piano.header.key_root}
+        keyIsMinor={project.piano.header.key_is_minor}
+        metronomeEnabled={project.mixer.metronomeEnabled}
+        barBeatLabel={barBeatLabel}
+        canUndo={undoStack.length > 0}
+        isExportingWav={isExportingWav}
+        crossOriginIsolated={crossOriginIsolated}
+        wasmThreads={wasmThreads}
+        pianoSource={pianoSource}
+        onTogglePlay={() => void handleTogglePlay()}
+        onStop={handleStop}
+        onToggleLoop={() => setLoop((l) => !l)}
+        onChangeBpm={(bpm) =>
+          commitProject((prev) => ({
+            ...prev,
+            piano: { ...prev.piano, header: { ...prev.piano.header, tempo_bpm: bpm } },
+            drums: { ...prev.drums, header: { ...prev.drums.header, tempo_bpm: bpm } },
+          }))
+        }
+        onChangeTimeSig={(ts) =>
+          commitProject((prev) => ({
+            ...prev,
+            piano: { ...prev.piano, header: { ...prev.piano.header, time_sig_str: ts } },
+            drums: { ...prev.drums, header: { ...prev.drums.header, time_sig_str: ts } },
+          }))
+        }
+        onChangeKey={(root, isMinor) =>
+          commitProject((prev) => ({
+            ...prev,
+            piano: {
+              ...prev.piano,
+              header: { ...prev.piano.header, key_root: root, key_is_minor: isMinor },
+            },
+          }))
+        }
+        onToggleMetronome={() =>
+          setProject((prev) => ({
+            ...prev,
+            mixer: { ...prev.mixer, metronomeEnabled: !prev.mixer.metronomeEnabled },
+          }))
+        }
+        onUndo={handleUndo}
+        onSelectPreset={(presetId) => {
+          const found = STARTER_PRESETS.find((p) => p.id === presetId);
+          if (found) {
+            handleStop();
+            commitProject(() => found.build());
+          }
+        }}
+        onImportMidi={(f) => void handleImportMidi(f)}
+        onExportMidi={() => void handleExportMidi()}
+        onExportWav={() => void handleExportWav()}
+        onExportJson={() => exportProjectJsonFile(project)}
+        onImportJson={(f) => void handleImportJson(f)}
+      />
+
+      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+        <AiControlPanel
+          mode={aiMode}
+          precision={precision}
+          targetBars={targetBars}
+          density={density}
+          temperature={temperature}
+          chordGuidanceLambda={chordGuidanceLambda}
+          infillStartBar={infillStartBar}
+          infillEndBar={infillEndBar}
+          totalBars={project.piano.bars.length}
+          grooveStyleIdx={grooveStyleIdx}
+          grooveFillBar={grooveFillBar}
+          isGenerating={isGenerating}
+          cachedModels={cachedModels}
+          webGpuAvailable={webGpuAvailable}
+          downloadProgress={downloadProgress}
+          telemetry={telemetry}
+          errorMsg={errorMsg}
+          onChangeMode={setAiMode}
+          onChangePrecision={setPrecision}
+          onChangeTargetBars={(n) => {
+            setTargetBars(n);
+            setGrooveFillBar(n - 1);
+          }}
+          onChangeDensity={setDensity}
+          onChangeTemperature={setTemperature}
+          onChangeChordGuidance={setChordGuidanceLambda}
+          onChangeInfillRange={(s, e) => {
+            setInfillStartBar(s);
+            setInfillEndBar(e);
+          }}
+          onChangeGrooveStyle={setGrooveStyleIdx}
+          onChangeGrooveFillBar={setGrooveFillBar}
+          onGenerate={() => void handleGenerate()}
+          onCancel={() => aiClientRef.current?.cancel()}
+          onPreload={() => {
+            setErrorMsg(null);
+            void aiClientRef.current?.preload(precision).catch((e) => setErrorMsg(String(e)));
+          }}
+          onClearCache={() => void aiClientRef.current?.clearCache()}
+          onAutoDetectChords={() => void handleAutoDetectChords()}
+        />
+
+        <main className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <PianoRollCanvas
+            piano={project.piano}
+            pxPerBar={PX_PER_BAR}
+            aiMode={aiMode}
+            infillStartBar={infillStartBar}
+            infillEndBar={infillEndBar}
+            getTransportSeconds={() => audioRef.current?.getTransportSeconds() ?? 0}
+            barDurationSec={barDurationSec}
+            isPlaying={isPlaying}
+            onChangeBars={handleChangeBars}
+            onSeekSeconds={(sec) => audioRef.current?.seekSeconds(sec)}
+            onPreviewNote={(p, v) => void audioRef.current?.previewPianoNote(p, v)}
+            onSelectInfillBar={(barIdx) => {
+              if (barIdx < infillStartBar) setInfillStartBar(barIdx);
+              else if (barIdx > infillEndBar) setInfillEndBar(barIdx);
+              else {
+                setInfillStartBar(barIdx);
+                setInfillEndBar(barIdx);
+              }
+            }}
+            scrollLeft={scrollLeft}
+            onScrollLeftChange={setScrollLeft}
+          />
+
+          <DrumGridCanvas
+            drums={project.drums}
+            pxPerBar={PX_PER_BAR}
+            mixer={project.mixer}
+            getTransportSeconds={() => audioRef.current?.getTransportSeconds() ?? 0}
+            barDurationSec={barDurationSec}
+            isPlaying={isPlaying}
+            scrollLeft={scrollLeft}
+            onScrollLeftChange={setScrollLeft}
+            onChangeDrums={(d) => commitProject((prev) => ({ ...prev, drums: d }), false)}
+            onChangeMixer={(m: MixerState) => setProject((prev) => ({ ...prev, mixer: m }))}
+            onPreviewDrum={(gm, v) => void audioRef.current?.previewDrumHit(gm, v)}
+            onClearPiano={() =>
+              commitProject((prev) => ({
+                ...prev,
+                piano: {
+                  ...prev.piano,
+                  bars: prev.piano.bars.map((b) => ({ ...b, notes: [] })),
+                },
+              }))
+            }
+          />
+        </main>
+      </div>
+    </div>
+  );
+};
+
+export default App;

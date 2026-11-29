@@ -14,7 +14,8 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
 | **04A** | Baseline Markov 4-gram (Harmonia & Groove) + Training **Groove v1** + 10 audit `.mid`/`.wav` | Kaggle `Tesla T4` (`SDPA=efficient_attention`, `AdamW_fused`) | `5.93 mnt` | `GO` (`gate_passed: true`) | `bfa5591`, `03_eval_reports/groove_v1_audit_report.json` |
 | **04B–D** | Pipeline berantai **Harmonia S1 → S2 FIM → S3 Polish** + Evaluasi Terkunci + 10 audit `.mid`/`.wav` | Kaggle `2× Tesla T4 DDP` (`torchrun`, packing `train`, `SDPA=efficient_attention`) | `277.97 mnt` (`4.63 jam`) | **Training `done`**, Eval `4/6 gate` *(Asimetri prompt KL + unconstrained)* | `ae62786`, `03_eval_reports/harmonia_final_audit_report.json` |
 | **04.5** | Fair Re-Eval (`test_refs` identik) & Studi Ablasi Decoding (**Mode A** vs **Mode B**: Rust `PyGrammarSampler` + Chord Guidance + Humanizer) | Lokal CPU (`KV-cache`, `24 batches`, FluidSynth) | `~10 mnt` | **`GO` (`6/6 gate` Mode A & Mode B)** | `48f3c75`, `03_eval_reports/harmonia_ablation_decoding.json`, `figures/fig4_quality_gates_comparison.*` |
-| **05** | Ekspor ONNX KV-Cache (`opset 17`, 1 file), Kuantisasi Hybrid INT8 & FP16, Benchmark Paritas/Latensi 8 Bar, & Rilis CDN Publik `Jamaludinnnnm/chordacraft-onnx` (`HTTP HEAD 200 OK`) | Lokal CPU (`onnxruntime 1.31.1`, `4 threads`, WASM-sim) | `~9 mnt` | **`GO` (`all_targets_passed: true`)** | `04_ablation_and_onnx/onnx_parity_benchmark.json`, `figures/fig5_onnx_quantization_benchmark.*` |
+| **05** | Ekspor ONNX KV-Cache (`opset 17`, 1 file), Kuantisasi Hybrid INT8 & FP16, Benchmark Paritas/Latensi 8 Bar, & Rilis CDN Publik `Jamaludinnnnm/chordacraft-onnx` (`HTTP HEAD 200 OK`) | Lokal CPU (`onnxruntime 1.31.1`, `4 threads`, WASM-sim) | `~9 mnt` | **`GO` (`all_targets_passed: true`)** | `7ca9722`, `04_ablation_and_onnx/onnx_parity_benchmark.json`, `figures/fig5_onnx_quantization_benchmark.*` |
+| **06A** | Fondasi Web Studio (`web/`): Rust WASM (`365.0 kB`), ORT Web Worker KV-Cache + Cache API (`models.json` & `vocab.json` same-origin), Tone.js + `.wav`/`.mid`, Canvas 2D Piano Roll + Drum Grid + 4 Mode AI | Lokal Windows (`Vite 6.4`, `React 19`, `TS 5.8`, `wasm-pack 0.15`) | — | **`GO` (`tsc`, `vite build`, & `verify-stage06a` PASS)** | `web/`, `web/src/wasm/chordacraft_core_bg.wasm` |
 
 ---
 
@@ -138,5 +139,15 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
 
 ---
 
-## 7. Daftar Tahap Berikutnya
-- **Tahap 06** *(menunggu GO dari Stop Gate 05)*: Web Studio (`onnxruntime-web` + Rust WASM + Web Audio + IndexedDB + Cache API) + Benchmark Latensi Browser/Mobile + Human Listening Test → arsip di `docs/paper/05_listening_test/`.
+## 7. Tahap 06A — Fondasi Web Studio (`web/`, 100% Static Serverless SPA)
+
+1. **Arsitektur & Solusi CORS:**
+   - `web/public/models.json` dan `web/public/vocab.json` disajikan *same-origin* untuk menghindari pembatasan header `CORS: https://huggingface.co`, sementara biner `.onnx` (`CORS: *`) diunduh dengan `{ mode: 'cors', credentials: 'omit' }`, verifikasi SHA-256, dan disimpan di Browser Cache API (`chordacraft-models-v1`).
+   - Header `Cross-Origin-Opener-Policy: same-origin` dan `Cross-Origin-Embedder-Policy: credentialless` diaktifkan di `web/vite.config.ts` maupun `web/public/_headers` untuk mendukung `SharedArrayBuffer` multi-thread WASM SIMD dengan fallback otomatis `numThreads = 1`.
+2. **Rust WASM (`web/src/wasm/`):** Modul `chordacraft_core` (`364.96 kB` / `143.88 kB` gzip) mengekspor `WasmGrammarSampler`, `WasmGrooveSampler`, detektor akor (`detect_chord_from_pitches`), serta ekspor MIDI multitrack dengan humanizer (`export_humanized_multitrack_midi_bytes`).
+3. **Verifikasi Build Produksi (`Vite 6.4.6` + `tsc --noEmit`):** `index.js = 542.35 kB` (`152.56 kB` gzip), `aiWorker.js = 439.97 kB`, `index.css = 32.44 kB` (`6.42 kB` gzip), serta `STAGE06A_WEB_INTEGRATION_VERIFIED_OK`.
+
+---
+
+## 8. Daftar Tahap Berikutnya
+- **Tahap 06B** *(menunggu uji langsung oleh user & keputusan GO)*: Polish UX/i18n, halaman `/credits` & lisensi terbuka, Benchmark Latensi Browser/Mobile SINTA 2 (`docs/paper/05_listening_test/`), & deploy Cloudflare Pages (`*.pages.dev`).

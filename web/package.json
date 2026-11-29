@@ -1,0 +1,32 @@
+{
+  "name": "chordacraft-studio",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "copy:ort": "node scripts/copy-ort-assets.mjs",
+    "postinstall": "node scripts/copy-ort-assets.mjs",
+    "build:wasm": "wasm-pack build ../crates/chordacraft-core --target web --release --out-dir ../../web/src/wasm -- --features wasm",
+    "dev": "npm run copy:ort && vite",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run copy:ort && tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "verify": "node scripts/verify-stage06a.mjs"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "onnxruntime-web": "^1.21.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "tone": "^15.1.22"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "tailwindcss": "^4.1.4",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  }
+}

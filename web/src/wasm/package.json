@@ -1,0 +1,17 @@
+{
+  "name": "chordacraft-core",
+  "type": "module",
+  "description": "Dual-target (WASM + PyO3) symbolic music codec, constrained grammar engine, MIDI I/O, and n-gram guard for ChordaCraft",
+  "version": "0.1.0",
+  "license": "MIT OR Apache-2.0",
+  "files": [
+    "chordacraft_core_bg.wasm",
+    "chordacraft_core.js",
+    "chordacraft_core.d.ts"
+  ],
+  "main": "chordacraft_core.js",
+  "types": "chordacraft_core.d.ts",
+  "sideEffects": [
+    "./snippets/*"
+  ]
+}

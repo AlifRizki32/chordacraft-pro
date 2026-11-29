@@ -1,5 +1,7 @@
+pub mod chord;
 pub mod codec;
 pub mod grammar;
+pub mod groove_grammar;
 pub mod midi;
 pub mod ngram;
 pub mod sampler;
@@ -583,5 +585,93 @@ mod tests {
         assert!(h_bytes.starts_with(b"MThd"));
         let reparsed = midi_bytes_to_piano_piece(&h_bytes).expect("reparse humanized SMF");
         assert_eq!(reparsed.bars.len(), 2);
+    }
+
+    #[test]
+    fn test_chord_detector_groove_grammar_and_humanized_multitrack() {
+        use crate::chord::{detect_chord, detect_chord_token};
+        use crate::groove_grammar::{GrooveGrammarConfig, GrooveGrammarEngine, GroovePhase};
+        use crate::midi::project_to_humanized_multitrack_midi;
+
+        assert_eq!(detect_chord(&[48, 60, 64, 67], &[]), Some((0, ChordQuality::Maj)));
+        assert_eq!(detect_chord(&[45, 60, 64, 69], &[]), Some((9, ChordQuality::Min)));
+        assert_eq!(detect_chord_token(&[43, 59, 62, 65], &[]), Some("Chord_G:7".to_string()));
+        assert_eq!(detect_chord_token(&[41, 60, 64, 69], &[]), Some("Chord_F:maj7".to_string()));
+
+        // Groove grammar fuzz test (>= 5,000 steps) + Bar_FILL placement + decode_groove verification
+        let gv = &vocab().groove;
+        let mut rng = SmallRng::seed_from_u64(31337);
+        let mut total_steps = 0usize;
+        let mut seq_idx = 0u64;
+        while total_steps < 5_000 {
+            seq_idx += 1;
+            let ts = if seq_idx % 2 == 0 {
+                TimeSig::FourFour
+            } else {
+                TimeSig::ThreeFour
+            };
+            let target_bars = ((seq_idx % 4) + 2) as usize;
+            let fill_bar = Some(target_bars - 1);
+            let mut geng = GrooveGrammarEngine::new(GrooveGrammarConfig {
+                target_bars,
+                fill_bar,
+                time_sig: ts,
+                max_hits_per_pos: 4,
+            });
+            let mut sampler = Sampler::new(SamplerConfig {
+                temperature: 1.0,
+                top_p: 0.95,
+                repetition_penalty: 1.0,
+                seed: seq_idx,
+            });
+            let mut toks = vec![
+                gv.bos_id,
+                gv.style_ids[0],
+                gv.tempo_id(110),
+                gv.timesig_id(ts),
+                gv.fill_id,
+                gv.bars_ids[target_bars - 1],
+            ];
+            let mut steps = 0usize;
+            while geng.phase != GroovePhase::Finished && steps < 384 {
+                let mut logits: Vec<f32> = (0..gv.len()).map(|_| rng.gen_range(-2.0f32..2.0f32)).collect();
+                geng.apply_mask(&mut logits);
+                let tok = sampler.sample(&mut logits, &[]).expect("groove legal token");
+                geng.advance(tok).expect("groove legal advance");
+                toks.push(tok);
+                steps += 1;
+                total_steps += 1;
+            }
+            if geng.phase == GroovePhase::Finished {
+                let dec = decode_groove(&toks).expect("decode generated groove");
+                assert_eq!(dec.bars.len(), target_bars);
+                assert!(dec.bars[target_bars - 1].is_fill);
+            }
+        }
+        assert!(total_steps >= 5_000);
+
+        let piece = sample_piano_piece();
+        let drums = DrumPiece {
+            header: GrooveHeader {
+                style_idx: 0,
+                tempo_bpm: 110,
+                time_sig_str: "4/4".to_string(),
+                is_fill_mode: true,
+                bars_count: 2,
+            },
+            bars: vec![
+                DrumBar {
+                    is_fill: false,
+                    hits: vec![DrumHit { pos: 0, gm_pitch: 36, velocity: 100 }],
+                },
+                DrumBar {
+                    is_fill: true,
+                    hits: vec![DrumHit { pos: 48, gm_pitch: 38, velocity: 112 }],
+                },
+            ],
+        };
+        let multi_h = project_to_humanized_multitrack_midi(Some(&piece), Some(&drums), 123, 8.0);
+        assert!(multi_h.starts_with(b"MThd"));
+        assert!(multi_h.len() > 60);
     }
 }
