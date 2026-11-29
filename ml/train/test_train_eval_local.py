@@ -26,7 +26,9 @@ from ml.eval.audit_gate import (
 from ml.eval.markov_baseline import MarkovBaseline
 from ml.train.auto_launcher import build_launch_command
 from ml.train.dataset import GrooveShardDataset, HarmoniaShardDataset
+from ml.train.kaggle_dispatch import _read_stage_mode
 from ml.train.model import build_model, count_parameters
+from ml.train.run_harmonia_chained import main as chained_main
 from ml.train.train import build_arg_parser, train_main
 
 
@@ -285,8 +287,81 @@ def test_colab_notebook_syntax() -> None:
     print(f"[test] notebooks/colab_runner.ipynb valid nbformat-v4 ({len(nb['cells'])} cells)")
 
 
+def test_chained_harmonia_pipeline_local() -> None:
+    assert _read_stage_mode(None) == "04_harmonia_chained"
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        root = Path(tmp)
+        shards_dir = root / "shards"
+        _build_synthetic_shards(shards_dir)
+
+        # 1. Verify train sequence packing > single piece vs val unpacked
+        ds_pack = HarmoniaShardDataset(shards_dir, split="train", seq_len=512, fim_prob=0.3, augment=False, pack_sequences=True)
+        ds_nopack = HarmoniaShardDataset(shards_dir, split="train", seq_len=512, fim_prob=0.3, augment=False, pack_sequences=False)
+        ds_val = HarmoniaShardDataset(shards_dir, split="val", seq_len=512, fim_prob=0.0, augment=False, pack_sequences=True)
+        assert int(ds_pack[0]["attention_mask"].sum()) > int(ds_nopack[0]["attention_mask"].sum())
+        assert ds_val.pack_sequences is False
+
+        # 2. Full chained S1 -> S2 -> S3 -> Eval on tiny_harmonia CPU
+        work_dir = root / "chained_work"
+        rc = chained_main([
+            "--shards_dir", str(shards_dir),
+            "--work_dir", str(work_dir),
+            "--stages", "s1,s2,s3,eval",
+            "--model_override", "tiny_harmonia",
+            "--seq_len_override", "128",
+            "--max_steps_override", "3",
+            "--no_hf_push",
+        ])
+        assert rc == 0
+        state_path = work_dir / "harmonia_pipeline_state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        for k in ("s1", "s2", "s3", "eval"):
+            assert state["stages"][k]["status"] == "done", state
+        assert (work_dir / "s1_snapshots_3.zip").exists()
+        assert (work_dir / "s2_snapshots_3.zip").exists()
+        assert (work_dir / "harmonia_samples_10.zip").exists()
+        final_rep = json.loads((work_dir / "audit_report.json").read_text(encoding="utf-8"))
+        assert final_rep["audio_render"]["requested"] == 10
+        assert final_rep["operation"] == "O4D_harmonia_final_gate"
+
+        # 3. Idempotent re-run skips all done stages cleanly
+        rc2 = chained_main([
+            "--shards_dir", str(shards_dir),
+            "--work_dir", str(work_dir),
+            "--stages", "s1,s2,s3,eval",
+            "--model_override", "tiny_harmonia",
+            "--seq_len_override", "128",
+            "--max_steps_override", "3",
+            "--no_hf_push",
+        ])
+        assert rc2 == 0
+
+        # 4. Simulated wall-clock pause mid-S2 resumes full-state to step 5 and runs S3 + Eval
+        state["stages"]["s2"]["status"] = "wall_clock_clean_exit"
+        state["stages"]["s3"] = {"status": "pending"}
+        state["stages"]["eval"] = {"status": "pending"}
+        state_path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        rc3 = chained_main([
+            "--shards_dir", str(shards_dir),
+            "--work_dir", str(work_dir),
+            "--stages", "s1,s2,s3,eval",
+            "--model_override", "tiny_harmonia",
+            "--seq_len_override", "128",
+            "--max_steps_override", "5",
+            "--no_hf_push",
+        ])
+        assert rc3 == 0
+        state_resumed = json.loads(state_path.read_text(encoding="utf-8"))
+        assert state_resumed["stages"]["s2"]["status"] == "done"
+        assert state_resumed["stages"]["s2"]["step"] == 5
+        assert state_resumed["stages"]["s3"]["status"] == "done"
+        assert state_resumed["stages"]["eval"]["status"] == "done"
+        print("[test] Chained Harmonia S1->S2->S3->Eval + Packing + Auto-Resume OK")
+
+
 if __name__ == "__main__":
     test_models_and_configs()
     test_datasets_training_sanity_and_eval()
+    test_chained_harmonia_pipeline_local()
     test_colab_notebook_syntax()
     print("STAGE03_LOCAL_DRY_RUN_ALL_PASSED")

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -37,10 +38,10 @@ def build_launch_command(
             str(per_device_batch),
             "--grad_accum",
             str(grad_accum),
-            "--max_wall_minutes",
-            str(max_wall),
-            *extra,
         ]
+        if "--max_wall_minutes" not in extra:
+            cmd.extend(["--max_wall_minutes", str(max_wall)])
+        cmd.extend(extra)
         meta = {
             "launcher": "single_process",
             "world_size": 1,
@@ -71,10 +72,10 @@ def build_launch_command(
             str(per_device_batch),
             "--grad_accum",
             str(grad_accum),
-            "--max_wall_minutes",
-            str(max_wall),
-            *extra,
         ]
+        if "--max_wall_minutes" not in extra:
+            cmd.extend(["--max_wall_minutes", str(max_wall)])
+        cmd.extend(extra)
         launcher = "torchrun_ddp_2gpu"
     else:
         world_size = 1
@@ -90,10 +91,10 @@ def build_launch_command(
             str(per_device_batch),
             "--grad_accum",
             str(grad_accum),
-            "--max_wall_minutes",
-            str(max_wall),
-            *extra,
         ]
+        if "--max_wall_minutes" not in extra:
+            cmd.extend(["--max_wall_minutes", str(max_wall)])
+        cmd.extend(extra)
         launcher = "single_gpu_colab"
 
     meta = {
@@ -122,7 +123,9 @@ def main() -> int:
     print(f"[auto_launcher] Command: {' '.join(cmd)}", flush=True)
     if args.dry_run:
         return 0
-    return subprocess.run(cmd).returncode
+    env = os.environ.copy()
+    env.setdefault("TORCH_NCCL_ASYNC_ERROR_HANDLING", "1")
+    return subprocess.run(cmd, env=env).returncode
 
 
 if __name__ == "__main__":

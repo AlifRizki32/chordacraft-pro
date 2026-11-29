@@ -80,6 +80,7 @@ class HarmoniaShardDataset(Dataset):
         fim_prob: float = 0.0,
         subset_mode: str = "all",
         augment: bool = True,
+        pack_sequences: bool = True,
         vocab_path: Path | str = DEFAULT_VOCAB_PATH,
         seed: int = 42,
     ) -> None:
@@ -88,6 +89,7 @@ class HarmoniaShardDataset(Dataset):
         self.seq_len = int(seq_len)
         self.fim_prob = float(fim_prob) if split == "train" else float(fim_prob)
         self.augment = bool(augment and split == "train")
+        self.pack_sequences = bool(pack_sequences and split == "train")
         self.base_seed = int(seed)
 
         meta = load_vocab_meta(vocab_path)
@@ -211,19 +213,40 @@ class HarmoniaShardDataset(Dataset):
             seq[5] = max(self.tempo_min_id, min(self.tempo_max_id, seq[5] + delta))
         return seq
 
-    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+    def _build_single_sample(self, idx: int, rng: random.Random, budget: int) -> list[int]:
         off = int(self.offsets[idx])
         length = int(self.lengths[idx])
         raw_seq = self.mem[off : off + length].astype(np.int64).tolist()
+        orig_seq_len = self.seq_len
+        self.seq_len = budget
+        try:
+            seq = self._slice_bar_aligned(raw_seq, rng)
+        finally:
+            self.seq_len = orig_seq_len
+        if self.augment:
+            seq = self._augment_harmonia(seq, rng)
+        return seq[:budget]
 
-        if self.split == "train":
+    def __getitem__(self, idx: int) -> dict[str, torch.Tensor]:
+        if self.split == "train" and self.augment:
             rng = random.Random()
         else:
             rng = random.Random(self.base_seed + idx)
 
-        seq = self._slice_bar_aligned(raw_seq, rng)
-        if self.augment:
-            seq = self._augment_harmonia(seq, rng)
+        seq = self._build_single_sample(idx, rng, self.seq_len)
+
+        # Bar-aligned sequence packing (train only) to raise valid-token density & enable zero-pad SDPA
+        if self.pack_sequences and len(self.offsets) > 1:
+            n_items = len(self.offsets)
+            packs = 0
+            while len(seq) < self.seq_len - 96 and packs < 6:
+                rem = self.seq_len - len(seq)
+                extra_idx = rng.randrange(n_items)
+                extra = self._build_single_sample(extra_idx, rng, rem)
+                if not extra:
+                    break
+                seq.extend(extra)
+                packs += 1
 
         seq = seq[: self.seq_len]
         pad_len = self.seq_len - len(seq)

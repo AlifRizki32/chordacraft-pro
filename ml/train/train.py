@@ -12,6 +12,7 @@ import shutil
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any
 
@@ -23,7 +24,7 @@ import yaml
 from huggingface_hub import HfApi, snapshot_download
 from safetensors.torch import load_model, save_model
 from torch.nn.parallel import DistributedDataParallel as DDP
-from torch.utils.data import DataLoader, DistributedSampler, WeightedRandomSampler
+from torch.utils.data import DataLoader, DistributedSampler, Sampler, WeightedRandomSampler
 from torch.utils.tensorboard import SummaryWriter
 
 from ml.eval.render_wav import render_eval_samples
@@ -279,6 +280,81 @@ def pull_checkpoint_from_hf(repo_id: str, subdir: str, local_dir: Path, hf_token
         token=hf_token,
     )
     return local_dir / subdir
+
+
+def _resolve_hf_resume_subdir(resume_arg: str) -> str:
+    clean = resume_arg.strip("/")
+    return clean if "/" in clean else f"{clean}/latest"
+
+
+def _broadcast_int(val: int, device: torch.device, is_distributed: bool) -> int:
+    if not is_distributed:
+        return int(val)
+    t = torch.tensor([int(val)], dtype=torch.long, device=device)
+    dist.broadcast(t, src=0)
+    return int(t.item())
+
+
+def _update_pipeline_state_file(
+    state_file: str | None,
+    stage_key: str | None,
+    patch: dict[str, Any],
+    hf_repo: str,
+    hf_token: str | None,
+    no_hf_push: bool,
+) -> None:
+    if not state_file or not stage_key:
+        return
+    p = Path(state_file)
+    try:
+        if p.exists():
+            state = json.loads(p.read_text(encoding="utf-8"))
+        else:
+            state = {"schema_version": "1.0.0", "stages": {}}
+        stages = state.setdefault("stages", {})
+        cur = stages.get(stage_key, {})
+        cur.update(patch)
+        stages[stage_key] = cur
+        state["updated_at_epoch"] = round(time.time(), 1)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        tmp.replace(p)
+        if not no_hf_push and hf_token:
+            HfApi(token=hf_token).upload_file(
+                path_or_fileobj=str(p),
+                path_in_repo="harmonia_pipeline_state.json",
+                repo_id=hf_repo,
+                repo_type="model",
+                commit_message=f"Pipeline state sync: {stage_key} -> {patch.get('status', 'update')}",
+            )
+    except Exception as exc:
+        print(f"[pipeline_state] Non-fatal state sync warning: {exc}", flush=True)
+
+
+class DistributedWeightedSampler(Sampler[int]):
+    """DDP-safe deterministic weighted sampler without replacement bias across ranks."""
+
+    def __init__(self, weights: torch.Tensor, num_samples: int, num_replicas: int, rank: int, seed: int = 42) -> None:
+        self.weights = torch.as_tensor(weights, dtype=torch.double)
+        self.num_replicas = max(1, int(num_replicas))
+        self.rank = int(rank)
+        self.seed = int(seed)
+        self.epoch = 0
+        self.num_samples_per_rank = int(math.ceil(num_samples / self.num_replicas))
+        self.total_size = self.num_samples_per_rank * self.num_replicas
+
+    def set_epoch(self, epoch: int) -> None:
+        self.epoch = int(epoch)
+
+    def __iter__(self):
+        g = torch.Generator()
+        g.manual_seed(self.seed + self.epoch)
+        drawn = torch.multinomial(self.weights, self.total_size, replacement=True, generator=g).tolist()
+        return iter(drawn[self.rank : self.total_size : self.num_replicas])
+
+    def __len__(self) -> int:
+        return self.num_samples_per_rank
 
 
 @torch.no_grad()
@@ -567,7 +643,11 @@ def train_main(args: argparse.Namespace) -> int:
     sampler = None
     shuffle = True
     if is_distributed:
-        sampler = DistributedSampler(train_ds, num_replicas=world_size, rank=rank, shuffle=True)
+        if isinstance(train_ds, HarmoniaShardDataset) and str(cfg.get("subset_mode", "all")) == "weighted":
+            weights = torch.as_tensor(train_ds.get_sample_weights(), dtype=torch.double)
+            sampler = DistributedWeightedSampler(weights, len(train_ds), num_replicas=world_size, rank=rank, seed=int(args.seed))
+        else:
+            sampler = DistributedSampler(train_ds, num_replicas=world_size, rank=rank, shuffle=True)
         shuffle = False
     elif isinstance(train_ds, HarmoniaShardDataset) and str(cfg.get("subset_mode", "all")) == "weighted":
         weights = torch.as_tensor(train_ds.get_sample_weights(), dtype=torch.double)
@@ -657,12 +737,20 @@ def train_main(args: argparse.Namespace) -> int:
     # Optional resume (exact full state or weights-only stage handoff)
     if args.resume_from_hf:
         ckpt_local = out_dir / "resumed_ckpt"
+        resume_subdir = _resolve_hf_resume_subdir(args.resume_from_hf)
         if is_main:
-            pull_checkpoint_from_hf(hf_repo, f"{args.resume_from_hf}/latest", ckpt_local, hf_token)
+            pulled = pull_checkpoint_from_hf(hf_repo, resume_subdir, ckpt_local, hf_token)
+            if not (pulled / "model.safetensors").exists() and resume_subdir.endswith("/best"):
+                fallback_subdir = resume_subdir[:-5] + "/latest"
+                print(f"[resume] {resume_subdir} missing, falling back to {fallback_subdir}", flush=True)
+                resume_subdir = fallback_subdir
+                pull_checkpoint_from_hf(hf_repo, resume_subdir, ckpt_local, hf_token)
         if is_distributed:
             dist.barrier()
+        if not (ckpt_local / resume_subdir / "model.safetensors").exists() and resume_subdir.endswith("/best"):
+            resume_subdir = resume_subdir[:-5] + "/latest"
         restored = load_full_checkpoint(
-            ckpt_local / f"{args.resume_from_hf}/latest",
+            ckpt_local / resume_subdir,
             model,
             optimizer=optimizer,
             scheduler=scheduler,
@@ -673,7 +761,8 @@ def train_main(args: argparse.Namespace) -> int:
         if not args.weights_only_resume:
             start_step = int(restored.get("step", 0))
             tokens_seen = int(restored.get("tokens_seen", 0))
-            best_val_loss = float(restored.get("best_val_loss", float("inf")))
+            raw_bvl = restored.get("best_val_loss")
+            best_val_loss = float(raw_bvl) if raw_bvl is not None else float("inf")
     elif args.resume_local:
         restored = load_full_checkpoint(
             Path(args.resume_local),
@@ -687,7 +776,8 @@ def train_main(args: argparse.Namespace) -> int:
         if not args.weights_only_resume:
             start_step = int(restored.get("step", 0))
             tokens_seen = int(restored.get("tokens_seen", 0))
-            best_val_loss = float(restored.get("best_val_loss", float("inf")))
+            raw_bvl = restored.get("best_val_loss")
+            best_val_loss = float(raw_bvl) if raw_bvl is not None else float("inf")
 
     writer = SummaryWriter(log_dir=str(out_dir / "runs")) if is_main else None
     metrics_path = out_dir / "metrics.jsonl"
@@ -723,16 +813,20 @@ def train_main(args: argparse.Namespace) -> int:
             return next(data_iter)
         except StopIteration:
             epoch += 1
-            if isinstance(sampler, DistributedSampler):
+            if isinstance(sampler, (DistributedSampler, DistributedWeightedSampler)):
                 sampler.set_epoch(epoch)
             data_iter = iter(train_loader)
             return next(data_iter)
 
     try:
         while step < total_steps:
-            # Guardrail 2: Wall-Clock Safety Exit
-            elapsed_min = (time.time() - t_wall_start) / 60.0
-            if args.max_wall_minutes > 0 and elapsed_min >= args.max_wall_minutes:
+            # Guardrail 2: Wall-Clock Safety Exit (rank-synchronized in DDP)
+            wall_hit = 0
+            if is_main and args.max_wall_minutes > 0:
+                elapsed_min = (time.time() - t_wall_start) / 60.0
+                if elapsed_min >= args.max_wall_minutes:
+                    wall_hit = 1
+            if _broadcast_int(wall_hit, device, is_distributed) == 1:
                 status = "wall_clock_clean_exit"
                 break
 
@@ -747,23 +841,25 @@ def train_main(args: argparse.Namespace) -> int:
             accum_loss = 0.0
             step_valid_tokens = 0
 
-            for _ in range(grad_accum):
+            for micro_idx in range(grad_accum):
                 batch = _next_batch()
                 input_ids = batch["input_ids"].to(device, non_blocking=True)
                 attn_mask = batch["attention_mask"].to(device, non_blocking=True)
                 step_valid_tokens += int(attn_mask.sum().item())
                 attn_arg = None if bool(attn_mask.all()) else attn_mask
 
-                with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
-                    out = model(input_ids=input_ids, attention_mask=attn_arg, use_cache=False)
-                    raw_loss = compute_fp32_causal_loss(out.logits, input_ids)
-                    scaled_loss = raw_loss / float(grad_accum)
+                sync_ctx = model.no_sync() if (is_distributed and micro_idx < grad_accum - 1) else nullcontext()
+                with sync_ctx:
+                    with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
+                        out = model(input_ids=input_ids, attention_mask=attn_arg, use_cache=False)
+                        raw_loss = compute_fp32_causal_loss(out.logits, input_ids)
+                        scaled_loss = raw_loss / float(grad_accum)
 
-                if not torch.isfinite(raw_loss):
-                    status = "aborted_nan_loss"
-                    raise RuntimeError(f"Guardrail 3 NaN/Inf Kill-Switch triggered at step {step + 1}")
+                    if not torch.isfinite(raw_loss):
+                        status = "aborted_nan_loss"
+                        raise RuntimeError(f"Guardrail 3 NaN/Inf Kill-Switch triggered at step {step + 1}")
 
-                scaler.scale(scaled_loss).backward()
+                    scaler.scale(scaled_loss).backward()
                 accum_loss += float(raw_loss.item()) / float(grad_accum)
 
             scaler.unscale_(optimizer)
@@ -816,10 +912,11 @@ def train_main(args: argparse.Namespace) -> int:
                         + "\n"
                     )
 
-            # Periodic validation + Divergence Kill-Switch + Early Stopping
+            # Periodic validation + Divergence Kill-Switch + Early Stopping (rank-synchronized exit)
             if eval_every > 0 and step % eval_every == 0:
                 val_loss, val_ppl = evaluate_validation(model, val_loader, device, use_amp, max_batches=eval_batches)
                 last_val_ppl = val_ppl
+                stop_early = 0
                 if is_main:
                     if writer is not None:
                         writer.add_scalar("val/loss", val_loss, step)
@@ -853,40 +950,89 @@ def train_main(args: argparse.Namespace) -> int:
                 else:
                     no_improve_evals += 1
                     if patience > 0 and epoch >= min_epochs and no_improve_evals >= patience:
-                        status = "early_stopped_clean"
-                        break
-                    diverge_ratio = 1.25 if patience > 0 else 1.10
-                    if best_val_loss < float("inf") and val_loss > best_val_loss * diverge_ratio:
-                        diverge_eval_streak += 1
-                        if diverge_eval_streak >= 3:
-                            status = "aborted_val_divergence"
-                            raise RuntimeError(
-                                f"Guardrail 3 val_loss >{int((diverge_ratio - 1.0) * 100)}% above best for 3 evals at step {step}"
-                            )
+                        stop_early = 1
                     else:
-                        diverge_eval_streak = 0
+                        diverge_ratio = 1.25 if patience > 0 else 1.10
+                        if best_val_loss < float("inf") and val_loss > best_val_loss * diverge_ratio:
+                            diverge_eval_streak += 1
+                            if diverge_eval_streak >= 3:
+                                status = "aborted_val_divergence"
+                                raise RuntimeError(
+                                    f"Guardrail 3 val_loss >{int((diverge_ratio - 1.0) * 100)}% above best for 3 evals at step {step}"
+                                )
+                        else:
+                            diverge_eval_streak = 0
+                if _broadcast_int(stop_early, device, is_distributed) == 1:
+                    status = "early_stopped_clean"
+                    break
 
-            # Periodic resumable checkpoint push every 500 steps
-            if is_main and save_every > 0 and step % save_every == 0:
-                ckpt_dir = out_dir / "latest_ckpt"
-                peak_vram = torch.cuda.max_memory_allocated(device) / (1024**3) if device.type == "cuda" else 0.0
-                save_full_checkpoint(
-                    ckpt_dir,
-                    model,
-                    optimizer,
-                    scheduler,
-                    scaler,
-                    {
-                        "step": step,
-                        "tokens_seen": tokens_seen,
-                        "best_val_loss": best_val_loss,
-                        "run_name": run_name,
-                        "peak_vram_gb_per_gpu": round(peak_vram, 3),
-                    },
-                    run_dir=out_dir,
-                )
-                if not args.no_hf_push:
-                    push_checkpoint_to_hf(ckpt_dir, hf_repo, f"{run_name}/latest", hf_token)
+            # Periodic resumable checkpoint push every save_every steps
+            if save_every > 0 and step % save_every == 0:
+                if is_main:
+                    ckpt_dir = out_dir / "latest_ckpt"
+                    peak_vram = torch.cuda.max_memory_allocated(device) / (1024**3) if device.type == "cuda" else 0.0
+                    save_full_checkpoint(
+                        ckpt_dir,
+                        model,
+                        optimizer,
+                        scheduler,
+                        scaler,
+                        {
+                            "step": step,
+                            "tokens_seen": tokens_seen,
+                            "best_val_loss": best_val_loss if math.isfinite(best_val_loss) else None,
+                            "run_name": run_name,
+                            "peak_vram_gb_per_gpu": round(peak_vram, 3),
+                        },
+                        run_dir=out_dir,
+                    )
+                    if not args.no_hf_push:
+                        push_checkpoint_to_hf(ckpt_dir, hf_repo, f"{run_name}/latest", hf_token)
+                    _update_pipeline_state_file(
+                        args.pipeline_state_file,
+                        args.pipeline_stage_key,
+                        {
+                            "status": "running",
+                            "step": step,
+                            "total_steps": total_steps,
+                            "tokens_seen": tokens_seen,
+                            "best_val_loss": round(best_val_loss, 5) if math.isfinite(best_val_loss) else None,
+                        },
+                        hf_repo,
+                        hf_token,
+                        args.no_hf_push,
+                    )
+                if is_distributed:
+                    dist.barrier()
+
+        # Final validation check if completed cleanly off eval boundary
+        if status == "completed_clean" and (eval_every <= 0 or step % eval_every != 0):
+            val_loss, val_ppl = evaluate_validation(model, val_loader, device, use_amp, max_batches=eval_batches)
+            last_val_ppl = val_ppl
+            if is_main:
+                if writer is not None:
+                    writer.add_scalar("val/loss", val_loss, step)
+                    writer.add_scalar("val/ppl", val_ppl, step)
+                with open(metrics_path, "a", encoding="utf-8") as mf:
+                    mf.write(json.dumps({"step": step, "val_loss": round(val_loss, 5), "val_ppl": round(val_ppl, 4)}) + "\n")
+                if val_loss < best_val_loss:
+                    best_val_loss = val_loss
+                    save_full_checkpoint(
+                        out_dir / "best_ckpt",
+                        model,
+                        optimizer,
+                        scheduler,
+                        scaler,
+                        {
+                            "step": step,
+                            "epoch": epoch,
+                            "tokens_seen": tokens_seen,
+                            "best_val_loss": best_val_loss,
+                            "val_ppl": val_ppl,
+                            "run_name": run_name,
+                        },
+                        run_dir=out_dir,
+                    )
 
     finally:
         if is_main:
@@ -938,6 +1084,8 @@ def train_main(args: argparse.Namespace) -> int:
                 "platform": "kaggle_t4x2_ddp" if world_size >= 2 else (single_gpu_plat if device.type == "cuda" else "local_cpu"),
                 "gpu_count_detected": torch.cuda.device_count() if torch.cuda.is_available() else 0,
                 "status": status,
+                "step": step,
+                "total_steps": total_steps,
                 "compute_used_minutes": elapsed_min,
                 "tokens_seen": tokens_seen,
                 "avg_tokens_per_sec": round(avg_tok_s, 1),
@@ -963,10 +1111,27 @@ def train_main(args: argparse.Namespace) -> int:
                 if best_dir.exists():
                     push_checkpoint_to_hf(best_dir, hf_repo, f"{run_name}/best", hf_token)
 
+            _update_pipeline_state_file(
+                args.pipeline_state_file,
+                args.pipeline_stage_key,
+                {
+                    "status": "done" if status in ("completed_clean", "early_stopped_clean") else status,
+                    "step": step,
+                    "total_steps": total_steps,
+                    "tokens_seen": tokens_seen,
+                    "best_val_loss": round(best_val_loss, 5) if math.isfinite(best_val_loss) else None,
+                    "val_ppl": round(last_val_ppl, 4) if math.isfinite(last_val_ppl) else None,
+                },
+                hf_repo,
+                hf_token,
+                args.no_hf_push,
+            )
+
             if writer is not None:
                 writer.close()
 
         if is_distributed:
+            dist.barrier()
             dist.destroy_process_group()
 
     return 0
@@ -989,6 +1154,8 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--weights_only_resume", action="store_true")
     p.add_argument("--no_hf_push", action="store_true")
     p.add_argument("--skip_audio_audit", action="store_true")
+    p.add_argument("--pipeline_state_file", type=str, default=None)
+    p.add_argument("--pipeline_stage_key", type=str, default=None)
     p.add_argument("--sanity_check", action="store_true")
     p.add_argument("--sanity_max_steps", type=int, default=160)
     p.add_argument("--model_override", type=str, default=None)
