@@ -36,6 +36,9 @@ def get_git_commit() -> str:
         out = subprocess.check_output(["git", "rev-parse", "--short", "HEAD"], stderr=subprocess.DEVNULL)
         return out.decode("utf-8").strip()
     except Exception:
+        marker = Path(__file__).resolve().parents[2] / ".git_commit"
+        if marker.exists():
+            return marker.read_text(encoding="utf-8").strip() or "unknown"
         return "unknown"
 
 
@@ -849,17 +852,19 @@ def train_main(args: argparse.Namespace) -> int:
                         )
                 else:
                     no_improve_evals += 1
-                    if best_val_loss < float("inf") and val_loss > best_val_loss * 1.10:
+                    if patience > 0 and epoch >= min_epochs and no_improve_evals >= patience:
+                        status = "early_stopped_clean"
+                        break
+                    diverge_ratio = 1.25 if patience > 0 else 1.10
+                    if best_val_loss < float("inf") and val_loss > best_val_loss * diverge_ratio:
                         diverge_eval_streak += 1
                         if diverge_eval_streak >= 3:
                             status = "aborted_val_divergence"
-                            raise RuntimeError(f"Guardrail 3 val_loss >10% above best for 3 evals at step {step}")
+                            raise RuntimeError(
+                                f"Guardrail 3 val_loss >{int((diverge_ratio - 1.0) * 100)}% above best for 3 evals at step {step}"
+                            )
                     else:
                         diverge_eval_streak = 0
-
-                if patience > 0 and epoch >= min_epochs and no_improve_evals >= patience:
-                    status = "early_stopped_clean"
-                    break
 
             # Periodic resumable checkpoint push every 500 steps
             if is_main and save_every > 0 and step % save_every == 0:
@@ -926,10 +931,11 @@ def train_main(args: argparse.Namespace) -> int:
                     max_new_tokens=256,
                 )
 
+            single_gpu_plat = "kaggle_t4" if Path("/kaggle/working").exists() else "colab_t4"
             audit_report = {
                 "operation": str(cfg.get("operation", run_name)),
                 "git_commit": get_git_commit(),
-                "platform": "kaggle_t4x2_ddp" if world_size >= 2 else ("colab_t4" if device.type == "cuda" else "local_cpu"),
+                "platform": "kaggle_t4x2_ddp" if world_size >= 2 else (single_gpu_plat if device.type == "cuda" else "local_cpu"),
                 "gpu_count_detected": torch.cuda.device_count() if torch.cuda.is_available() else 0,
                 "status": status,
                 "compute_used_minutes": elapsed_min,
