@@ -1,5 +1,5 @@
 {
-  "id": "johndoee32/chordacraft-cpu-prep",
+  "id": "johndoee32/chordacraft-cpu-data-prep",
   "title": "ChordaCraft CPU Data Prep",
   "code_file": "kaggle_cpu_runner.py",
   "language": "python",
@@ -8,7 +8,9 @@
   "enable_gpu": false,
   "enable_tpu": false,
   "enable_internet": true,
-  "dataset_sources": [],
+  "dataset_sources": [
+    "johndoee32/chordacraft-code-bundle"
+  ],
   "competition_sources": [],
   "kernel_sources": []
 }

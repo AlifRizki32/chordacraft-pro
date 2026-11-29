@@ -2,11 +2,11 @@
 # Never commit raw datasets, binary shards, model weights, secrets, or build artifacts.
 
 # Raw datasets & media
-data/
-datasets/
-raw_data/
-pdmx/
-gmd/
+/data/
+/datasets/
+/raw_data/
+/pdmx/
+/gmd/
 *.tar.gz
 *.tgz
 *.zip

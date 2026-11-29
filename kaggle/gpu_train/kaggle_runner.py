@@ -1,6 +1,6 @@
-"""ChordaCraft v1 — Stage O1 GPU T4x2 Probe Kernel (kaggle/gpu_train).
+"""ChordaCraft v1 — Stage O2 Task 1 GPU T4x2 Probe Kernel (kaggle/gpu_train).
 
-Permanent slug: johndoee32/chordacraft-gpu-train
+Permanent slug: johndoee32/chordacraft-gpu-trainer
 Machine shape: NvidiaTeslaT4 (required to avoid 1x P100 fallback)
 Responsibilities in Stage O1:
 1. Detect GPU count (expect 2x Tesla T4, sm_75, ~15-16 GB VRAM each).

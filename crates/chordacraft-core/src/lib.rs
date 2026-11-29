@@ -453,4 +453,58 @@ mod tests {
         let other_toks = encode_harmonia(&other);
         assert!(!check_memorization(&other_toks, &index));
     }
+
+    #[test]
+    fn test_200_golden_vectors_parity() {
+        #[derive(serde::Deserialize)]
+        struct HarmoniaGolden {
+            piece: PianoPiece,
+            tokens: Vec<u16>,
+            shift: i8,
+            transposed_tokens: Vec<u16>,
+            ngram_4bar_hashes: Vec<u64>,
+        }
+        #[derive(serde::Deserialize)]
+        struct GrooveGolden {
+            piece: DrumPiece,
+            tokens: Vec<u16>,
+        }
+        #[derive(serde::Deserialize)]
+        struct GoldenFile {
+            harmonia: Vec<HarmoniaGolden>,
+            groove: Vec<GrooveGolden>,
+        }
+
+        let golden_path = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../shared/golden/golden_vectors.json");
+        assert!(
+            golden_path.exists(),
+            "missing golden vectors at {}",
+            golden_path.display()
+        );
+        let raw = std::fs::read_to_string(&golden_path).expect("read golden_vectors.json");
+        let golden: GoldenFile = serde_json::from_str(&raw).expect("parse golden_vectors.json");
+        assert_eq!(golden.harmonia.len() + golden.groove.len(), 200);
+
+        for (idx, hv) in golden.harmonia.iter().enumerate() {
+            let enc = encode_harmonia(&hv.piece);
+            assert_eq!(enc, hv.tokens, "harmonia encode mismatch at idx {idx}");
+            let tr = transpose_harmonia_tokens(&enc, hv.shift, OutOfRangePolicy::Reject)
+                .expect("golden transpose");
+            assert_eq!(
+                tr, hv.transposed_tokens,
+                "harmonia transpose mismatch at idx {idx}"
+            );
+            let hashes = extract_4bar_ngram_hashes(&enc);
+            assert_eq!(
+                hashes, hv.ngram_4bar_hashes,
+                "harmonia 4-bar hash mismatch at idx {idx}"
+            );
+        }
+
+        for (idx, gv) in golden.groove.iter().enumerate() {
+            let enc = encode_groove(&gv.piece);
+            assert_eq!(enc, gv.tokens, "groove encode mismatch at idx {idx}");
+        }
+    }
 }

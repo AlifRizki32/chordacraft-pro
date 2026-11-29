@@ -2,7 +2,9 @@ use crate::codec::{
     decode_groove, decode_harmonia, encode_groove, encode_harmonia, max_safe_transposition_range,
     transpose_harmonia_tokens, DrumPiece, OutOfRangePolicy, PianoPiece,
 };
-use crate::midi::{midi_bytes_to_piano_piece, piano_piece_to_midi_bytes};
+use crate::midi::{
+    midi_bytes_to_piano_piece, piano_piece_to_midi_bytes, project_to_multitrack_midi,
+};
 use crate::ngram::extract_4bar_ngram_hashes;
 use crate::vocab::vocab;
 use pyo3::exceptions::PyValueError;
@@ -19,6 +21,16 @@ fn groove_vocab_size() -> usize {
 }
 
 #[pyfunction]
+fn harmonia_vocab_tokens() -> Vec<String> {
+    vocab().harmonia.id_to_str.clone()
+}
+
+#[pyfunction]
+fn groove_vocab_tokens() -> Vec<String> {
+    vocab().groove.id_to_str.clone()
+}
+
+#[pyfunction]
 fn harmonia_token_to_id(token: &str) -> Option<u16> {
     vocab().harmonia.token_id(token)
 }
@@ -26,6 +38,16 @@ fn harmonia_token_to_id(token: &str) -> Option<u16> {
 #[pyfunction]
 fn harmonia_id_to_token(id: u16) -> Option<String> {
     vocab().harmonia.token_str(id).map(|s| s.to_string())
+}
+
+#[pyfunction]
+fn map_roland_drum_pitch(pitch: u8) -> Option<u8> {
+    vocab().groove.map_roland_pitch(pitch)
+}
+
+#[pyfunction]
+fn quantize_tempo(bpm: f32) -> u16 {
+    vocab().harmonia.quantize_tempo(bpm)
 }
 
 #[pyfunction]
@@ -89,6 +111,18 @@ fn harmonia_json_to_midi_bytes(piece_json: &str) -> PyResult<Vec<u8>> {
 }
 
 #[pyfunction]
+fn harmonia_tokens_to_midi_bytes(tokens: Vec<u16>) -> PyResult<Vec<u8>> {
+    let piece = decode_harmonia(&tokens).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(piano_piece_to_midi_bytes(&piece))
+}
+
+#[pyfunction]
+fn groove_tokens_to_midi_bytes(tokens: Vec<u16>) -> PyResult<Vec<u8>> {
+    let piece = decode_groove(&tokens).map_err(|e| PyValueError::new_err(e.to_string()))?;
+    Ok(project_to_multitrack_midi(None, Some(&piece)))
+}
+
+#[pyfunction]
 fn compute_4bar_ngram_hashes(tokens: Vec<u16>) -> Vec<u64> {
     extract_4bar_ngram_hashes(&tokens)
 }
@@ -97,8 +131,12 @@ fn compute_4bar_ngram_hashes(tokens: Vec<u16>) -> Vec<u64> {
 fn chordacraft_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(harmonia_vocab_size, m)?)?;
     m.add_function(wrap_pyfunction!(groove_vocab_size, m)?)?;
+    m.add_function(wrap_pyfunction!(harmonia_vocab_tokens, m)?)?;
+    m.add_function(wrap_pyfunction!(groove_vocab_tokens, m)?)?;
     m.add_function(wrap_pyfunction!(harmonia_token_to_id, m)?)?;
     m.add_function(wrap_pyfunction!(harmonia_id_to_token, m)?)?;
+    m.add_function(wrap_pyfunction!(map_roland_drum_pitch, m)?)?;
+    m.add_function(wrap_pyfunction!(quantize_tempo, m)?)?;
     m.add_function(wrap_pyfunction!(transpose_harmonia, m)?)?;
     m.add_function(wrap_pyfunction!(safe_transposition_bounds, m)?)?;
     m.add_function(wrap_pyfunction!(encode_harmonia_json, m)?)?;
@@ -107,6 +145,8 @@ fn chordacraft_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(decode_groove_json, m)?)?;
     m.add_function(wrap_pyfunction!(midi_bytes_to_harmonia_json, m)?)?;
     m.add_function(wrap_pyfunction!(harmonia_json_to_midi_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(harmonia_tokens_to_midi_bytes, m)?)?;
+    m.add_function(wrap_pyfunction!(groove_tokens_to_midi_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(compute_4bar_ngram_hashes, m)?)?;
     Ok(())
 }

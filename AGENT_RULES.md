@@ -10,7 +10,11 @@ Untuk rilis v1, aturan berikut menggantikan Bab 09 serta sebagian Bab 02/10/11 p
 1. **Tanpa SaaS Berbayar di v1:** Dilarang membuat folder `api/`, skema Cloudflare D1, Google OAuth, Lemon Squeezy, Midtrans/Xendit QRIS, ataupun pembatasan Tier Free vs Pro. Seluruh fitur musikal (*Continue*, *Chords → Piano*, *Infill 1–8 bar*, *Add Drums*, *Multi-track MIDI*, *Export WAV*) terbuka gratis untuk semua pengguna.
 2. **Batas Keamanan Hardware Mobile Tetap Berlaku:** Maksimal 8 bar, 1 take, model INT8, dan *sliding window* saat melebihi batas konteks `2048` token di perangkat mobile.
 3. **100% Static Serverless SPA:** Hosting web v1 hanya di Cloudflare Pages (`*.pages.dev`, tanpa domain berbayar) dengan `web/public/_headers` yang menyetel COOP (`same-origin`) dan COEP (`credentialless`) agar `SharedArrayBuffer` / multi-thread WASM aktif.
-4. **Distribusi Bobot via Hugging Face Hub Public Repo:** Gantikan Cloudflare R2 dengan **Hugging Face Hub Public Model Repo** (`Jamaludinnnnm/chordacraft-models`) untuk menyimpan `harmonia-int8.onnx`, `harmonia-fp16.onnx`, `groove-int8.onnx`, `groove-fp16.onnx`, dan `models.json`, lalu cache permanen di browser menggunakan Cache API.
+4. **Distribusi Bobot via Hugging Face Hub Public Repo:** Gantikan Cloudflare R2 dengan **Hugging Face Hub Public Model Repo** (`Jamaludinnnnm/chordacraft-onnx`) untuk menyimpan `harmonia-int8.onnx`, `harmonia-fp16.onnx`, `groove-int8.onnx`, `groove-fp16.onnx`, dan `models.json`, lalu cache permanen di browser menggunakan Cache API.
+   - 3 Repo Resmi Hugging Face (`Jamaludinnnnm`):
+     - Private Dataset (Shard Tahap 02): `Jamaludinnnnm/chordacraft-pdmx-shards`
+     - Private Model (Checkpoint, TensorBoard & Audit Archive): `Jamaludinnnnm/chordacraft-checkpoints`
+     - Public Model (Rilis ONNX akhir v1): `Jamaludinnnnm/chordacraft-onnx`
 5. **Persistensi Proyek 100% Lokal:** Simpan proyek pengguna di `IndexedDB` browser dengan tombol Export/Import file proyek (`.json`) sebagai pengganti Cloud Sync.
 
 ---
@@ -19,8 +23,8 @@ Untuk rilis v1, aturan berikut menggantikan Bab 09 serta sebagian Bab 02/10/11 p
 
 Agent **DILARANG KERAS** memodifikasi berkas berikut tanpa izin eksplisit tertulis dari Arsitek/Auditor manusia:
 - `shared/vocab.json` (sumber tunggal kosakata REMI+ yang di-embed saat kompilasi Rust)
-- Manifest split dataset terkunci (`val` dan `test` split anti-leakage)
-- `ml/eval/audit_gate.py` (gerbang kelulusan Quality Gate)
+- `shared/split_manifest.json` (manifest split dataset anti-leakage `train`/`val`/`test` yang terkunci dengan `overlap == 0`) & `shared/golden/golden_vectors.json` (200 vektor paritas PyO3 ↔ WASM)
+- `ml/eval/audit_gate.py` (gerbang kelulusan Quality Gate Bab 7.1)
 
 **Tujuan:** Mencegah *reward hacking* di mana skrip evaluasi atau kamus token diubah agar checkpoint buruk seolah lulus audit.
 
@@ -96,6 +100,6 @@ Setiap run juga wajib menghasilkan berkas `audit_report.json` sesuai skema berik
 
 - Dilarang menulis token, API key, atau isi `kaggle.json` di dalam kode, config, atau prompt.
 - Gunakan **2 slug kernel permanen** (`kernel_type: "script"`):
-  - `johndoee32/chordacraft-cpu-prep`
-  - `johndoee32/chordacraft-gpu-train` (wajib `"machine_shape": "NvidiaTeslaT4"`)
+  - `johndoee32/chordacraft-cpu-data-prep`
+  - `johndoee32/chordacraft-gpu-trainer` (wajib `"machine_shape": "NvidiaTeslaT4"`)
 - Tautkan **`HF_TOKEN`** satu kali melalui Web UI Kaggle (*Add-ons → Secrets*) setelah `kaggle kernels push` perdana.

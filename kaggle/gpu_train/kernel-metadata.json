@@ -1,5 +1,5 @@
 {
-  "id": "johndoee32/chordacraft-gpu-train",
+  "id": "johndoee32/chordacraft-gpu-trainer",
   "title": "ChordaCraft GPU Trainer",
   "code_file": "kaggle_runner.py",
   "language": "python",

@@ -78,18 +78,27 @@ fn encode_bars_into(bars: &[PianoBar], out: &mut Vec<u16>) {
     let hv = &vocab().harmonia;
     for bar in bars {
         out.push(hv.bar_id);
+        let mut chords: Vec<&ChordEvent> = bar.chords.iter().collect();
+        chords.sort_by_key(|c| c.pos);
+        let mut notes: Vec<&PianoNote> = bar
+            .notes
+            .iter()
+            .filter(|n| hv.pitch_id(n.pitch).is_some())
+            .collect();
+        notes.sort_by_key(|n| (n.pos, n.pitch));
+
         let mut chord_idx = 0usize;
         let mut note_idx = 0usize;
 
-        while chord_idx < bar.chords.len() || note_idx < bar.notes.len() {
-            let next_chord_pos = bar.chords.get(chord_idx).map(|c| c.pos).unwrap_or(u8::MAX);
-            let next_note_pos = bar.notes.get(note_idx).map(|n| n.pos).unwrap_or(u8::MAX);
+        while chord_idx < chords.len() || note_idx < notes.len() {
+            let next_chord_pos = chords.get(chord_idx).map(|c| c.pos).unwrap_or(u8::MAX);
+            let next_note_pos = notes.get(note_idx).map(|n| n.pos).unwrap_or(u8::MAX);
             let cur_pos = next_chord_pos.min(next_note_pos);
 
             // Emit chords at pos 0 right after Bar (before Pos_0) when pos == 0
             if cur_pos == 0 {
-                while chord_idx < bar.chords.len() && bar.chords[chord_idx].pos == 0 {
-                    let ch = &bar.chords[chord_idx];
+                while chord_idx < chords.len() && chords[chord_idx].pos == 0 {
+                    let ch = chords[chord_idx];
                     out.push(match (ch.root, ch.quality.as_deref()) {
                         (Some(r), Some(q)) => {
                             let qual = ChordQuality::from_str(q).unwrap_or(ChordQuality::Maj);
@@ -101,19 +110,16 @@ fn encode_bars_into(bars: &[PianoBar], out: &mut Vec<u16>) {
                 }
             }
 
-            let has_notes_at_pos = note_idx < bar.notes.len() && bar.notes[note_idx].pos == cur_pos;
+            let has_notes_at_pos = note_idx < notes.len() && notes[note_idx].pos == cur_pos;
             let has_chords_at_nonzero_pos =
-                cur_pos > 0 && chord_idx < bar.chords.len() && bar.chords[chord_idx].pos == cur_pos;
+                cur_pos > 0 && chord_idx < chords.len() && chords[chord_idx].pos == cur_pos;
 
             if has_notes_at_pos || has_chords_at_nonzero_pos {
                 if let Some(pid) = hv.pos_id(cur_pos) {
                     out.push(pid);
                 }
-                while cur_pos > 0
-                    && chord_idx < bar.chords.len()
-                    && bar.chords[chord_idx].pos == cur_pos
-                {
-                    let ch = &bar.chords[chord_idx];
+                while cur_pos > 0 && chord_idx < chords.len() && chords[chord_idx].pos == cur_pos {
+                    let ch = chords[chord_idx];
                     out.push(match (ch.root, ch.quality.as_deref()) {
                         (Some(r), Some(q)) => {
                             let qual = ChordQuality::from_str(q).unwrap_or(ChordQuality::Maj);
@@ -123,8 +129,8 @@ fn encode_bars_into(bars: &[PianoBar], out: &mut Vec<u16>) {
                     });
                     chord_idx += 1;
                 }
-                while note_idx < bar.notes.len() && bar.notes[note_idx].pos == cur_pos {
-                    let n = &bar.notes[note_idx];
+                while note_idx < notes.len() && notes[note_idx].pos == cur_pos {
+                    let n = notes[note_idx];
                     if let Some(pitch_tok) = hv.pitch_id(n.pitch) {
                         let vel_bin = hv.quantize_velocity(n.velocity);
                         out.push(pitch_tok);
@@ -458,8 +464,10 @@ pub fn encode_groove(piece: &DrumPiece) -> Vec<u16> {
         } else {
             gv.bar_id
         });
+        let mut hits: Vec<&DrumHit> = bar.hits.iter().collect();
+        hits.sort_by_key(|h| (h.pos, h.gm_pitch));
         let mut last_pos: Option<u8> = None;
-        for hit in &bar.hits {
+        for hit in hits {
             if let Some(gm_p) = gv.map_roland_pitch(hit.gm_pitch) {
                 if let Some(drum_id) = gv.drum_id_for_gm(gm_p) {
                     if last_pos != Some(hit.pos) && (hit.pos as usize) < gv.pos_ids.len() {
