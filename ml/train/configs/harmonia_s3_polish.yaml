@@ -1,0 +1,28 @@
+# Harmonia Stage S3 — Polish (rated_dedup + top-20% weighted dedup, max ~50M tokens + early stopping)
+run_name: harmonia_s3_polish
+operation: O4_harmonia_s3_polish
+model: harmonia
+seq_len: 2048
+subset_mode: polish_top20
+fim_prob: 0.30
+augment: true
+resume_from_run: harmonia_s2_fim
+
+# Effective Batch = 64 sequences (~131k tokens/step) -> max ~382 steps (~50M tokens) with early stopping
+per_device_batch: 16
+effective_batch: 64
+target_tokens: 50000000
+
+# Optimizer & Cosine Schedule (Bab 5.2)
+lr: 1.0e-4
+min_lr: 2.0e-5
+warmup_steps: 100
+weight_decay: 0.1
+betas: [0.9, 0.95]
+grad_clip: 1.0
+
+save_every_steps: 200
+eval_every_steps: 50
+eval_batches: 32
+early_stopping_patience: 4
+hf_checkpoint_repo: Jamaludinnnnm/chordacraft-checkpoints

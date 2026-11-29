@@ -1,0 +1,28 @@
+# Harmonia Stage S1 — Pretrain (100% TASK_CONT, ~500M tokens)
+run_name: harmonia_s1
+operation: O4_harmonia_s1_pretrain
+model: harmonia
+seq_len: 2048
+subset_mode: all
+fim_prob: 0.0
+augment: true
+
+# Effective Batch = 64 sequences (~131k tokens/step) -> ~3815 steps for 500M tokens
+per_device_batch: 16
+effective_batch: 64
+target_tokens: 500000000
+
+# Optimizer & Cosine Schedule (Bab 5.2 & 5.3)
+lr: 6.0e-4
+min_lr: 6.0e-5
+warmup_steps: 1000
+weight_decay: 0.1
+betas: [0.9, 0.95]
+grad_clip: 1.0
+
+# Checkpointing, Evaluation & Guardrails (Bab 6.2)
+save_every_steps: 500
+eval_every_steps: 250
+eval_batches: 32
+early_stopping_patience: 0
+hf_checkpoint_repo: Jamaludinnnnm/chordacraft-checkpoints

@@ -1,0 +1,28 @@
+# Groove Model B — Single-Stage Drum Training (GMD 897 train + velocity jitter +/-8%)
+run_name: groove_v1
+operation: O4_groove_train
+model: groove
+seq_len: 1024
+augment: true
+velocity_jitter_pct: 0.08
+
+# Single GPU T4: 32 * 2 = 64 Effective Batch (Bab 5.3)
+per_device_batch: 32
+grad_accum: 2
+effective_batch: 64
+max_epochs: 60
+min_epochs: 30
+
+# Optimizer & Cosine Schedule (Bab 5.2)
+lr: 1.0e-3
+min_lr: 5.0e-5
+warmup_steps: 200
+weight_decay: 0.1
+betas: [0.9, 0.95]
+grad_clip: 1.0
+
+save_every_steps: 250
+eval_every_steps: 100
+eval_batches: 16
+early_stopping_patience: 6
+hf_checkpoint_repo: Jamaludinnnnm/chordacraft-checkpoints

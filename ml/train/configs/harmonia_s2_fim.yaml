@@ -1,0 +1,28 @@
+# Harmonia Stage S2 — Multi-Task (70% TASK_CONT + 30% TASK_FIM, ~250M tokens)
+run_name: harmonia_s2_fim
+operation: O4_harmonia_s2_fim
+model: harmonia
+seq_len: 2048
+subset_mode: weighted
+fim_prob: 0.30
+augment: true
+resume_from_run: harmonia_s1
+
+# Effective Batch = 64 sequences (~131k tokens/step) -> ~1907 steps for 250M tokens
+per_device_batch: 16
+effective_batch: 64
+target_tokens: 250000000
+
+# Optimizer & Cosine Schedule (Bab 5.2)
+lr: 3.0e-4
+min_lr: 3.0e-5
+warmup_steps: 500
+weight_decay: 0.1
+betas: [0.9, 0.95]
+grad_clip: 1.0
+
+save_every_steps: 500
+eval_every_steps: 250
+eval_batches: 32
+early_stopping_patience: 0
+hf_checkpoint_repo: Jamaludinnnnm/chordacraft-checkpoints
