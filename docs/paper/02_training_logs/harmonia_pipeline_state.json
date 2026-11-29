@@ -1,0 +1,92 @@
+{
+  "schema_version": "1.0.0",
+  "stages": {
+    "s1": {
+      "status": "done",
+      "exit_reason": "completed_clean",
+      "step": 3815,
+      "total_steps": 3815,
+      "tokens_seen": 492496058,
+      "avg_tokens_per_sec": 46421.5,
+      "step50_tokens_per_sec": 48666.2,
+      "peak_vram_gb_per_gpu": 8.968,
+      "sdpa_backend": "efficient_attention",
+      "best_val_loss": 0.35569,
+      "val_ppl": 1.4272,
+      "compute_used_minutes": 176.9,
+      "snapshots": {
+        "requested": 3,
+        "midi_valid": 3,
+        "wav_rendered": 3,
+        "fluidsynth_available": true,
+        "out_dir": "/kaggle/working/harmonia_s1_out/audit_out/snapshots_3",
+        "hf_uploaded": "harmonia_s1/snapshots"
+      }
+    },
+    "s2": {
+      "status": "done",
+      "exit_reason": "completed_clean",
+      "step": 1908,
+      "total_steps": 1908,
+      "tokens_seen": 246322680,
+      "avg_tokens_per_sec": 46423.7,
+      "step50_tokens_per_sec": 46045.0,
+      "peak_vram_gb_per_gpu": 8.968,
+      "sdpa_backend": "efficient_attention",
+      "best_val_loss": 0.35274,
+      "val_ppl": 1.423,
+      "compute_used_minutes": 88.46,
+      "snapshots": {
+        "requested": 3,
+        "midi_valid": 3,
+        "wav_rendered": 3,
+        "fluidsynth_available": true,
+        "out_dir": "/kaggle/working/harmonia_s2_out/audit_out/snapshots_3",
+        "hf_uploaded": "harmonia_s2_fim/snapshots"
+      }
+    },
+    "s3": {
+      "status": "done",
+      "exit_reason": "early_stopped_clean",
+      "step": 250,
+      "total_steps": 382,
+      "tokens_seen": 32292348,
+      "avg_tokens_per_sec": 42615.3,
+      "step50_tokens_per_sec": 46136.4,
+      "peak_vram_gb_per_gpu": 8.968,
+      "sdpa_backend": "efficient_attention",
+      "best_val_loss": 0.35394,
+      "val_ppl": 1.428,
+      "compute_used_minutes": 12.61,
+      "snapshots": null
+    },
+    "eval": {
+      "status": "done",
+      "gate_passed": false,
+      "metrics": {
+        "val_ppl": 1.4093,
+        "markov_val_ppl": 7.3502,
+        "syntax_validity_pct": 100.0,
+        "chord_adherence_pct": 78.75,
+        "kl_pitch_class_model": 0.0617,
+        "kl_pitch_class_markov": 0.01459,
+        "density_spearman_rho": 0.9216,
+        "memorization_4bar_pct": 0.0
+      },
+      "gate_checks": {
+        "ppl_beats_markov": true,
+        "syntax_valid_ge_98": true,
+        "chord_adherence_ge_85": false,
+        "kl_beats_markov": false,
+        "density_rho_ge_0_70": true,
+        "memorization_lt_1pct": true
+      },
+      "fim_continuity": {
+        "fim_junction_mean_semitones": 7.281,
+        "ref_junction_mean_semitones": 4.973,
+        "jump_ratio": 1.464
+      }
+    }
+  },
+  "updated_at_epoch": 1795964309.8
+}

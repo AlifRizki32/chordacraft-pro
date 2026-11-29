@@ -1,0 +1,44 @@
+{
+  "operation": "O4D_harmonia_final_gate",
+  "git_commit": "ae62786",
+  "platform": "kaggle_t4x2_ddp",
+  "gpu_count_detected": 2,
+  "status": "gate_failed",
+  "compute_used_minutes": 277.97,
+  "tokens_seen": 771111086,
+  "avg_tokens_per_sec": 45153.5,
+  "peak_vram_gb_per_gpu": 8.968,
+  "metrics": {
+    "val_ppl": 1.4093,
+    "markov_val_ppl": 7.3502,
+    "syntax_validity_pct": 100.0,
+    "chord_adherence_pct": 78.75,
+    "kl_pitch_class_model": 0.0617,
+    "kl_pitch_class_markov": 0.01459,
+    "density_spearman_rho": 0.9216,
+    "memorization_4bar_pct": 0.0
+  },
+  "gate_checks": {
+    "ppl_beats_markov": true,
+    "syntax_valid_ge_98": true,
+    "chord_adherence_ge_85": false,
+    "kl_beats_markov": false,
+    "density_rho_ge_0_70": true,
+    "memorization_lt_1pct": true
+  },
+  "audio_samples": "audit_out/harmonia_samples/*.mid",
+  "gate_passed": false,
+  "fim_continuity": {
+    "fim_junction_mean_semitones": 7.281,
+    "ref_junction_mean_semitones": 4.973,
+    "jump_ratio": 1.464
+  },
+  "checkpoint_evaluated": "/kaggle/working/harmonia_s3_out/best_ckpt",
+  "audio_render": {
+    "requested": 10,
+    "midi_valid": 10,
+    "wav_rendered": 10,
+    "fluidsynth_available": true,
+    "out_dir": "/kaggle/working/eval_out/audit_out/harmonia_samples"
+  }
+}

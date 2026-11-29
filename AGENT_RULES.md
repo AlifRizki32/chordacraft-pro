@@ -103,3 +103,17 @@ Setiap run juga wajib menghasilkan berkas `audit_report.json` sesuai skema berik
   - `johndoee32/chordacraft-cpu-data-prep`
   - `johndoee32/chordacraft-gpu-trainer` (wajib `"machine_shape": "NvidiaTeslaT4"`)
 - Tautkan **`HF_TOKEN`** satu kali melalui Web UI Kaggle (*Add-ons → Secrets*) setelah `kaggle kernels push` perdana.
+
+---
+
+## 7. Aturan Pengarsipan Jurnal SINTA 2 (`docs/paper/`)
+
+Mulai dari **Tahap 04B–04D (Harmonia S1–S3)** hingga **Tahap 05 (Ekspor ONNX & Kuantisasi INT8/FP16)** dan **Tahap 06 (Web/Mobile Benchmark & Human Listening Test)**, setiap selesai satu tahap training, evaluasi, atau benchmark, Agent **WAJIB** otomatis:
+1. Mengarsipkan artefak laporan ringan (**JSON, CSV, Markdown, dan grafik `.png`/`.pdf` saja** — dilarang keras meng-commit `.bin`, `.safetensors`, `.pt`, `.pth`, `.onnx`, atau `.wav` ke Git) ke subdirektori terkait di `docs/paper/`:
+   - `docs/paper/01_dataset/` — Ringkasan dataset, funnel, dan manifest split.
+   - `docs/paper/02_training_logs/` — State pipeline, CSV kurva loss/PPL, dan ringkasan konvergensi.
+   - `docs/paper/03_eval_reports/` — `audit_report.json`, baseline Markov, dan laporan audit anomali musikal.
+   - `docs/paper/04_ablation_and_onnx/` — Tabel ablasi kuantisasi (FP32/FP16/INT8), ukuran model, dan paritas token.
+   - `docs/paper/05_listening_test/` — Hasil uji dengar manusia (*MOS / preference*) dan metrik latensi inferensi browser/mobile.
+   - `docs/paper/figures/` — Grafik publikasi 300 DPI `.png` dan vektor `.pdf` dari `ml/eval/generate_paper_figures.py`.
+2. Memperbarui `docs/paper/EXPERIMENT_LOG.md` dengan kronologi eksperimen, hiperparameter, tabel metrik terbaru, serta analisis kritis anomali secara jujur sebelum melanjutkan ke tahap berikutnya.

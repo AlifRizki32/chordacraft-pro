@@ -1,0 +1,98 @@
+{
+  "stage": "O2_data_complete",
+  "harmonia": {
+    "total_scores": 56745,
+    "seqs_per_split": {
+      "train": 53969,
+      "val": 1394,
+      "test": 1382
+    },
+    "tokens_per_split": {
+      "train": 56686386,
+      "val": 1510467,
+      "test": 1458911
+    },
+    "total_tokens": 59655764,
+    "density_quartiles_train": [
+      6.375,
+      10.0909,
+      15.8846
+    ],
+    "train_unique_4bar_hashes": 994032,
+    "xml_key_agreement_pct": 67.99
+  },
+  "groove": {
+    "gmd_stats": {
+      "clips_read": 1150,
+      "clips_kept": 1150,
+      "segments_emitted": {
+        "train": 1808,
+        "val": 238,
+        "test": 202
+      },
+      "tokens_emitted": {
+        "train": 818792,
+        "val": 103180,
+        "test": 100837
+      },
+      "skipped_no_hits": 0
+    },
+    "seqs_per_split": {
+      "train": 1808,
+      "val": 238,
+      "test": 202
+    },
+    "tokens_per_split": {
+      "train": 818792,
+      "val": 103180,
+      "test": 100837
+    },
+    "total_tokens": 1022809
+  },
+  "overlap_counts": {
+    "train_val_groups": 0,
+    "train_test_groups": 0,
+    "val_test_groups": 0,
+    "path_overlap": 0
+  },
+  "transposition_check": {
+    "samples_checked": 200,
+    "passed": true
+  },
+  "chord_audit": {
+    "samples_exported": 50,
+    "wavs_rendered": 50,
+    "fluidsynth_used": true,
+    "soundfont": "/usr/share/sounds/sf2/FluidR3_GM.sf2"
+  },
+  "golden_vectors": {
+    "harmonia_vectors": 150,
+    "groove_vectors": 50
+  },
+  "pdmx_csv_funnel": {
+    "total_csv_rows": 254077,
+    "stage1_no_license_conflict": 222856,
+    "stage1_after_blocklist": 220793,
+    "stage3_csv_pre_candidates": 197924,
+    "stage2_piano_group_dedup": 108901
+  },
+  "pdmx_stream_stats": {
+    "tar_members_matched": 108901,
+    "ok": 56745,
+    "unsupported_time_sig": 16392,
+    "bar_count_out_of_range": 22174,
+    "track_count_rejected": 347,
+    "no_keyboard_track": 10117,
+    "tempo_out_of_range": 2081,
+    "too_many_empty_bars": 325,
+    "polyphony_over_10": 328,
+    "notes_per_bar_out_of_range": 162,
+    "missing_time_sig": 168,
+    "pitch_out_of_piano_range": 57,
+    "no_valid_notes": 5,
+    "passed_rated_dedup": 2936,
+    "passed_all_dedup": 56745,
+    "expanded_to_unrated_dedup": 1
+  },
+  "elapsed_minutes": 8.89
+}

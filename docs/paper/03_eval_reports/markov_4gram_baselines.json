@@ -1,0 +1,23 @@
+{
+  "schema_version": "1.0.0",
+  "git_commit": "bfa5591",
+  "order": 4,
+  "elapsed_seconds": 36.41,
+  "harmonia": {
+    "vocab_size": 383,
+    "train_tokens_used": 8000000,
+    "val_nll": 1.99473,
+    "val_ppl": 7.3502,
+    "test_nll": 1.9792,
+    "test_ppl": 7.2369,
+    "unique_contexts": 77950
+  },
+  "groove": {
+    "vocab_size": 196,
+    "val_nll": 2.67995,
+    "val_ppl": 14.5844,
+    "test_nll": 2.60225,
+    "test_ppl": 13.4941,
+    "unique_contexts": 37161
+  }
+}
