@@ -108,8 +108,10 @@ class HarmoniaShardDataset(Dataset):
         self.tempo_min_id = min(tempo_indices)
         self.tempo_max_id = max(tempo_indices)
 
-        bin_path = self.shards_dir / f"harmonia_{split}.bin"
-        self.mem = np.memmap(bin_path, dtype="<u2", mode="r")
+        self.bin_path = self.shards_dir / f"harmonia_{split}.bin"
+        self._mem: np.memmap | None = None
+        if not self.bin_path.exists():
+            raise FileNotFoundError(f"Missing Harmonia shard: {self.bin_path}")
 
         idx_df = pd.read_parquet(self.shards_dir / "index.parquet")
         df = idx_df[idx_df["split"] == split].reset_index(drop=True)
@@ -139,6 +141,12 @@ class HarmoniaShardDataset(Dataset):
             else np.ones(len(df), dtype=np.float64)
         )
         self.subset_mode = subset_mode
+
+    @property
+    def mem(self) -> np.memmap:
+        if self._mem is None:
+            self._mem = np.memmap(self.bin_path, dtype="<u2", mode="r")
+        return self._mem
 
     def __len__(self) -> int:
         return len(self.offsets)
@@ -255,18 +263,28 @@ class GrooveShardDataset(Dataset):
         self.vel_max_id = max(vel_indices)
         self.vel_centers = meta["groove_velocity_centers"]
 
-        bin_path = self.shards_dir / f"groove_{split}.bin"
-        self.mem = np.memmap(bin_path, dtype="<u2", mode="r")
+        self.bin_path = self.shards_dir / f"groove_{split}.bin"
+        self._mem: np.memmap | None = None
+        if not self.bin_path.exists():
+            raise FileNotFoundError(f"Missing Groove shard: {self.bin_path}")
 
-        # Locate BOS..EOS segment boundaries once on init
-        arr = np.asarray(self.mem)
+        # Locate BOS..EOS segment boundaries once on init (close temporary memmap immediately)
+        init_mem = np.memmap(self.bin_path, dtype="<u2", mode="r")
+        arr = np.asarray(init_mem)
         bos_positions = np.flatnonzero(arr == self.bos_id)
         spans: list[tuple[int, int]] = []
         for i, start in enumerate(bos_positions):
             end = int(bos_positions[i + 1]) if i + 1 < len(bos_positions) else len(arr)
             if end > start + 2:
                 spans.append((int(start), end))
+        del init_mem
         self.spans = spans
+
+    @property
+    def mem(self) -> np.memmap:
+        if self._mem is None:
+            self._mem = np.memmap(self.bin_path, dtype="<u2", mode="r")
+        return self._mem
 
     def __len__(self) -> int:
         return len(self.spans)

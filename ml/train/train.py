@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import inspect
 import json
 import math
 import os
@@ -69,24 +70,89 @@ def unwrap_model(model: torch.nn.Module) -> torch.nn.Module:
     return model.module if isinstance(model, DDP) else model
 
 
-def build_optimizer(model: torch.nn.Module, lr: float, weight_decay: float, betas: tuple[float, float]) -> torch.optim.AdamW:
+def detect_sdpa_backend(device: torch.device) -> dict[str, Any]:
+    """Probes and verifies active PyTorch SDPA backend (Memory-Efficient Attention on Turing T4 sm_75)."""
+    if device.type != "cuda":
+        return {"active_backend": "cpu_math", "mem_efficient_ok": False, "flash_ok": False}
+
+    flash_enabled = bool(torch.backends.cuda.flash_sdp_enabled())
+    mem_eff_enabled = bool(torch.backends.cuda.mem_efficient_sdp_enabled())
+    math_enabled = bool(torch.backends.cuda.math_sdp_enabled())
+
+    mem_eff_ok = False
+    flash_ok = False
+    try:
+        from torch.nn.attention import SDPBackend, sdpa_kernel
+
+        q = torch.randn(2, 8, 64, 64, device=device, dtype=torch.float16)
+        k = torch.randn(2, 8, 64, 64, device=device, dtype=torch.float16)
+        v = torch.randn(2, 8, 64, 64, device=device, dtype=torch.float16)
+        try:
+            with sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION):
+                _ = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+            mem_eff_ok = True
+        except Exception:
+            mem_eff_ok = False
+        try:
+            with sdpa_kernel(SDPBackend.FLASH_ATTENTION):
+                _ = F.scaled_dot_product_attention(q, k, v, is_causal=True)
+            flash_ok = True
+        except Exception:
+            flash_ok = False
+    except Exception:
+        mem_eff_ok = mem_eff_enabled
+
+    if flash_ok and flash_enabled:
+        active = "flash_attention"
+    elif mem_eff_ok and mem_eff_enabled:
+        active = "efficient_attention"
+    else:
+        active = "math_fallback"
+
+    return {
+        "active_backend": active,
+        "mem_efficient_ok": mem_eff_ok,
+        "flash_ok": flash_ok,
+        "flags": {
+            "flash_sdp_enabled": flash_enabled,
+            "mem_efficient_sdp_enabled": mem_eff_enabled,
+            "math_sdp_enabled": math_enabled,
+        },
+    }
+
+
+def build_optimizer(
+    model: torch.nn.Module,
+    lr: float,
+    weight_decay: float,
+    betas: tuple[float, float],
+    prefer_fused: bool = True,
+) -> torch.optim.AdamW:
     decay, no_decay = [], []
     seen: set[int] = set()
+    all_cuda = True
     for name, p in model.named_parameters():
         if not p.requires_grad or id(p) in seen:
             continue
         seen.add(id(p))
+        if not p.is_cuda:
+            all_cuda = False
         if p.ndim < 2 or "norm" in name.lower() or "bias" in name.lower():
             no_decay.append(p)
         else:
             decay.append(p)
+
+    kwargs: dict[str, Any] = {"lr": lr, "betas": betas}
+    if prefer_fused and all_cuda and len(seen) > 0:
+        if "fused" in inspect.signature(torch.optim.AdamW).parameters:
+            kwargs["fused"] = True
+
     return torch.optim.AdamW(
         [
             {"params": decay, "weight_decay": weight_decay},
             {"params": no_decay, "weight_decay": 0.0},
         ],
-        lr=lr,
-        betas=betas,
+        **kwargs,
     )
 
 
@@ -226,8 +292,9 @@ def evaluate_validation(
     for batch in val_loader:
         input_ids = batch["input_ids"].to(device, non_blocking=True)
         attn_mask = batch["attention_mask"].to(device, non_blocking=True)
+        attn_arg = None if bool(attn_mask.all()) else attn_mask
         with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
-            out = model(input_ids=input_ids, attention_mask=attn_mask, use_cache=False)
+            out = model(input_ids=input_ids, attention_mask=attn_arg, use_cache=False)
             loss = compute_fp32_causal_loss(out.logits, input_ids)
         total_loss += float(loss.item())
         n_batches += 1
@@ -504,14 +571,30 @@ def train_main(args: argparse.Namespace) -> int:
         sampler = WeightedRandomSampler(weights, num_samples=len(train_ds), replacement=True)
         shuffle = False
 
+    # Auto-select DataLoader workers (2-4 on Linux CUDA; 0 on local CPU/Windows unless overridden)
+    if int(args.num_workers) < 0:
+        if device.type == "cuda" and os.name != "nt":
+            cpu_cnt = os.cpu_count() or 2
+            resolved_workers = min(4, max(2, cpu_cnt // max(1, world_size)))
+        else:
+            resolved_workers = 0
+    else:
+        resolved_workers = int(args.num_workers)
+
+    dl_extra: dict[str, Any] = {}
+    if resolved_workers > 0:
+        dl_extra["persistent_workers"] = True
+        dl_extra["prefetch_factor"] = 2
+
     train_loader = DataLoader(
         train_ds,
         batch_size=per_device_batch,
         shuffle=shuffle,
         sampler=sampler,
-        num_workers=int(args.num_workers),
+        num_workers=resolved_workers,
         pin_memory=(device.type == "cuda"),
         drop_last=len(train_ds) >= per_device_batch,
+        **dl_extra,
     )
     val_loader = DataLoader(
         val_ds,
@@ -531,6 +614,7 @@ def train_main(args: argparse.Namespace) -> int:
         steps_per_epoch = max(1, len(train_loader) // max(1, grad_accum))
         total_steps = int(cfg.get("max_epochs", 60)) * steps_per_epoch
 
+    sdpa_info = detect_sdpa_backend(device)
     model = build_model(model_name).to(device)
     if is_distributed:
         model = DDP(model, device_ids=[local_rank] if device.type == "cuda" else None)
@@ -538,7 +622,21 @@ def train_main(args: argparse.Namespace) -> int:
     lr = float(cfg.get("lr", 6e-4))
     min_lr = float(cfg.get("min_lr", 6e-5))
     betas = tuple(cfg.get("betas", [0.9, 0.95]))
-    optimizer = build_optimizer(model, lr=lr, weight_decay=float(cfg.get("weight_decay", 0.1)), betas=(float(betas[0]), float(betas[1])))
+    optimizer = build_optimizer(
+        model,
+        lr=lr,
+        weight_decay=float(cfg.get("weight_decay", 0.1)),
+        betas=(float(betas[0]), float(betas[1])),
+        prefer_fused=True,
+    )
+    adamw_fused = bool(optimizer.defaults.get("fused", False))
+    if is_main:
+        print(
+            f"[perf] SDPA={sdpa_info['active_backend']} (mem_eff={sdpa_info['mem_efficient_ok']}, flash={sdpa_info['flash_ok']}) | "
+            f"AdamW_fused={adamw_fused} | workers={resolved_workers} | pin_memory={device.type == 'cuda'} | "
+            f"persistent_workers={resolved_workers > 0}",
+            flush=True,
+        )
     scheduler = build_cosine_scheduler(
         optimizer,
         warmup_steps=int(cfg.get("warmup_steps", 1000)),
@@ -596,6 +694,7 @@ def train_main(args: argparse.Namespace) -> int:
     eval_batches = int(cfg.get("eval_batches", 32))
     grad_clip = float(cfg.get("grad_clip", 1.0))
     patience = int(cfg.get("early_stopping_patience", 0))
+    min_epochs = int(cfg.get("min_epochs", 0))
 
     low_scale_streak = 0
     diverge_eval_streak = 0
@@ -605,6 +704,7 @@ def train_main(args: argparse.Namespace) -> int:
     throughput_window_start: float | None = None
     throughput_window_tokens = 0
     avg_tok_s = 0.0
+    step50_tok_s: float | None = None
 
     if device.type == "cuda":
         torch.cuda.reset_peak_memory_stats(device)
@@ -633,7 +733,10 @@ def train_main(args: argparse.Namespace) -> int:
                 status = "wall_clock_clean_exit"
                 break
 
-            if step == 10 and throughput_window_start is None:
+            local_step_before = step - start_step
+            if local_step_before == 10 and throughput_window_start is None:
+                if device.type == "cuda":
+                    torch.cuda.synchronize(device)
                 throughput_window_start = time.perf_counter()
                 throughput_window_tokens = 0
 
@@ -646,9 +749,10 @@ def train_main(args: argparse.Namespace) -> int:
                 input_ids = batch["input_ids"].to(device, non_blocking=True)
                 attn_mask = batch["attention_mask"].to(device, non_blocking=True)
                 step_valid_tokens += int(attn_mask.sum().item())
+                attn_arg = None if bool(attn_mask.all()) else attn_mask
 
                 with torch.amp.autocast("cuda", dtype=torch.float16, enabled=use_amp):
-                    out = model(input_ids=input_ids, attention_mask=attn_mask, use_cache=False)
+                    out = model(input_ids=input_ids, attention_mask=attn_arg, use_cache=False)
                     raw_loss = compute_fp32_causal_loss(out.logits, input_ids)
                     scaled_loss = raw_loss / float(grad_accum)
 
@@ -666,6 +770,7 @@ def train_main(args: argparse.Namespace) -> int:
             scheduler.step()
 
             step += 1
+            local_step = step - start_step
             global_step_tokens = step_valid_tokens * world_size
             tokens_seen += global_step_tokens
             if throughput_window_start is not None:
@@ -680,13 +785,15 @@ def train_main(args: argparse.Namespace) -> int:
             else:
                 low_scale_streak = 0
 
-            # Guardrail 4: Throughput Kill-Switch at step 50
-            if step == 50 and device.type == "cuda" and throughput_window_start is not None:
+            # Guardrail 4: Steady-state Throughput Kill-Switch at local step 50
+            if local_step == 50 and device.type == "cuda" and throughput_window_start is not None:
+                torch.cuda.synchronize(device)
                 dt = max(1e-6, time.perf_counter() - throughput_window_start)
                 avg_tok_s = throughput_window_tokens / dt
+                step50_tok_s = avg_tok_s
                 min_tok_s = 15_000.0 if world_size >= 2 else 8_000.0
                 if is_main:
-                    print(f"[guardrail4] Step 50 throughput={avg_tok_s:.1f} tok/s (min={min_tok_s:.0f})", flush=True)
+                    print(f"[guardrail4] Step {step} steady-state throughput={avg_tok_s:.1f} tok/s (min={min_tok_s:.0f})", flush=True)
                 if avg_tok_s < min_tok_s:
                     status = "aborted_low_throughput"
                     raise RuntimeError(f"Guardrail 4 Throughput Kill-Switch: {avg_tok_s:.1f} < {min_tok_s:.0f} tok/s")
@@ -723,6 +830,23 @@ def train_main(args: argparse.Namespace) -> int:
                     best_val_loss = val_loss
                     diverge_eval_streak = 0
                     no_improve_evals = 0
+                    if is_main:
+                        save_full_checkpoint(
+                            out_dir / "best_ckpt",
+                            model,
+                            optimizer,
+                            scheduler,
+                            scaler,
+                            {
+                                "step": step,
+                                "epoch": epoch,
+                                "tokens_seen": tokens_seen,
+                                "best_val_loss": best_val_loss,
+                                "val_ppl": val_ppl,
+                                "run_name": run_name,
+                            },
+                            run_dir=out_dir,
+                        )
                 else:
                     no_improve_evals += 1
                     if best_val_loss < float("inf") and val_loss > best_val_loss * 1.10:
@@ -733,7 +857,7 @@ def train_main(args: argparse.Namespace) -> int:
                     else:
                         diverge_eval_streak = 0
 
-                if patience > 0 and no_improve_evals >= patience:
+                if patience > 0 and epoch >= min_epochs and no_improve_evals >= patience:
                     status = "early_stopped_clean"
                     break
 
@@ -761,9 +885,14 @@ def train_main(args: argparse.Namespace) -> int:
 
     finally:
         if is_main:
+            if device.type == "cuda":
+                torch.cuda.synchronize(device)
             elapsed_min = round((time.time() - t_wall_start) / 60.0, 2)
             peak_vram = round(torch.cuda.max_memory_allocated(device) / (1024**3), 3) if device.type == "cuda" else 0.0
-            if avg_tok_s == 0.0 and elapsed_min > 0:
+            if throughput_window_start is not None and throughput_window_tokens > 0:
+                steady_dt = max(1e-6, time.perf_counter() - throughput_window_start)
+                avg_tok_s = throughput_window_tokens / steady_dt
+            elif avg_tok_s == 0.0 and elapsed_min > 0:
                 avg_tok_s = tokens_seen / max(1e-6, elapsed_min * 60.0)
 
             ckpt_dir = out_dir / "latest_ckpt"
@@ -806,10 +935,16 @@ def train_main(args: argparse.Namespace) -> int:
                 "compute_used_minutes": elapsed_min,
                 "tokens_seen": tokens_seen,
                 "avg_tokens_per_sec": round(avg_tok_s, 1),
+                "step50_tokens_per_sec": round(step50_tok_s, 1) if step50_tok_s is not None else None,
                 "peak_vram_gb_per_gpu": peak_vram,
+                "sdpa_backend": sdpa_info["active_backend"],
+                "sdpa_details": sdpa_info,
+                "adamw_fused": adamw_fused,
+                "dataloader_workers": resolved_workers,
                 "metrics": {
                     "val_ppl": round(last_val_ppl, 4) if math.isfinite(last_val_ppl) else None,
                     "best_val_loss": round(best_val_loss, 5) if math.isfinite(best_val_loss) else None,
+                    "best_val_ppl": round(math.exp(min(20.0, best_val_loss)), 4) if math.isfinite(best_val_loss) else None,
                 },
                 "audio_samples": audio_samples_glob,
                 "gate_passed": status in ("completed_clean", "wall_clock_clean_exit", "early_stopped_clean"),
@@ -818,6 +953,9 @@ def train_main(args: argparse.Namespace) -> int:
 
             if not args.no_hf_push and status in ("completed_clean", "wall_clock_clean_exit", "early_stopped_clean"):
                 push_checkpoint_to_hf(ckpt_dir, hf_repo, f"{run_name}/latest", hf_token)
+                best_dir = out_dir / "best_ckpt"
+                if best_dir.exists():
+                    push_checkpoint_to_hf(best_dir, hf_repo, f"{run_name}/best", hf_token)
 
             if writer is not None:
                 writer.close()
@@ -837,7 +975,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--grad_accum", type=int, default=1)
     p.add_argument("--max_wall_minutes", type=float, default=675.0)
     p.add_argument("--max_steps", type=int, default=None)
-    p.add_argument("--num_workers", type=int, default=2)
+    p.add_argument("--num_workers", type=int, default=-1)
     p.add_argument("--seed", type=int, default=42)
     p.add_argument("--hf_checkpoint_repo", type=str, default=None)
     p.add_argument("--resume_from_hf", type=str, default=None)
