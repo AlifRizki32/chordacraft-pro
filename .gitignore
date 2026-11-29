@@ -16,6 +16,7 @@
 *.midi
 *.parquet
 *.csv
+!docs/paper/**/*.csv
 *.sf2
 *.wav
 *.mp3
