@@ -117,3 +117,16 @@ Mulai dari **Tahap 04B–04D (Harmonia S1–S3)** hingga **Tahap 05 (Ekspor ONNX
    - `docs/paper/05_listening_test/` — Hasil uji dengar manusia (*MOS / preference*) dan metrik latensi inferensi browser/mobile.
    - `docs/paper/figures/` — Grafik publikasi 300 DPI `.png` dan vektor `.pdf` dari `ml/eval/generate_paper_figures.py`.
 2. Memperbarui `docs/paper/EXPERIMENT_LOG.md` dengan kronologi eksperimen, hiperparameter, tabel metrik terbaru, serta analisis kritis anomali secara jujur sebelum melanjutkan ke tahap berikutnya.
+
+---
+
+## 8. Otonomi Penuh Eksekusi & Prioritas Kualitas di Atas Segalanya
+
+1. **Otonomi Penuh Eksekusi (Git, Hugging Face, & Kaggle):**
+   - Akun Git (`origin/main`), Hugging Face CLI (`Jamaludinnnnm`), dan Kaggle CLI (`johndoee32`) telah terautentikasi di mesin lokal.
+   - Agent berwenang penuh menjalankan `git commit`, `git push origin main` (wajib memverifikasi `git status` bersih dari berkas biner besar, bobot model, maupun kredensial rahasia terlebih dahulu), serta mengunggah rilis ONNX/artefak ke Hugging Face Hub (`Jamaludinnnnm/chordacraft-onnx` dan `Jamaludinnnnm/chordacraft-checkpoints`) secara mandiri tanpa meminta eksekusi perintah manual oleh pengguna.
+   - Untuk beban kerja yang membutuhkan cloud GPU, `kaggle kernels push` tetap diizinkan (status `QUEUED` pada GPU `T4×2` *free tier* adalah normal saat antrean penuh). Namun untuk pekerjaan pasca-pelatihan seperti **Tahap 05 (Ekspor ONNX & Kuantisasi)** dan **Tahap 06 (Web Studio & Benchmark Lokal)**, jalankan langsung secara penuh di lokal Windows demi kecepatan dan keandalan.
+2. **Kualitas di Atas Segalanya (Larangan Memangkas Tes/Konteks Demi Irit Token):**
+   - **DILARANG KERAS** memangkas pemeriksaan error, memotong *traceback* saat debugging, melewati unit/integration test, atau menyederhanakan arsitektur/akurasi numerik demi menghemat token. Kualitas keluaran, paritas numerik, dan kebersihan rekayasa kode adalah prioritas tertinggi.
+   - Hindari hanya pemborosan yang tidak memberi nilai tambah (seperti *polling* status berulang-ulang di chat setiap 1–2 menit saat menunggu proses latar belakang berjalan).
+3. **Immutable Files Lock Tetap Berlaku Mutlak:** Guardrail 1 (`shared/vocab.json`, `shared/split_manifest.json`, `shared/golden/golden_vectors.json`, dan `ml/eval/audit_gate.py`) tetap tidak boleh disentuh dalam kondisi apa pun.

@@ -421,10 +421,51 @@ def test_stage04_5_ablation_local() -> None:
         print("[test] Stage 04.5 Mode A vs Mode B ablation + PyGrammarSampler + sample_08_fixed_modeB OK")
 
 
+def test_stage05_onnx_export_and_parity_local() -> None:
+    from safetensors.torch import save_model
+    from ml.export.export_onnx import export_model_suite, load_trained_llama
+    from ml.export.verify_onnx_parity import _make_ort_session, measure_prefill_and_kv_parity
+
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        ckpt_dir = Path(tmp) / "tiny_ckpt"
+        ckpt_dir.mkdir(parents=True, exist_ok=True)
+        torch.manual_seed(2026)
+        init_model = load_trained_llama("tiny_harmonia", ckpt_dir=None)
+        save_model(init_model, str(ckpt_dir / "model.safetensors"))
+
+        out_dir = Path(tmp) / "onnx_out"
+        suite = export_model_suite("tiny_harmonia", ckpt_dir, out_dir, exclude_lm_head_int8=True)
+        assert not list(out_dir.glob("*.data")), "No external .onnx.data allowed"
+        pt_model = load_trained_llama("tiny_harmonia", ckpt_dir=ckpt_dir)
+        dummy_seqs = [[1, 4, 10, 35, 38, 52, 381, 60] * 6]
+
+        for key in ("fp32", "fp16", "int8"):
+            fpath = out_dir / suite["variants"][key]["filename"]
+            assert fpath.exists() and fpath.stat().st_size > 10_000
+            sess = _make_ort_session(fpath, intra_threads=2)
+            par = measure_prefill_and_kv_parity(
+                pt_model,
+                sess,
+                dummy_seqs,
+                num_layers=2,
+                num_kv_heads=2,
+                head_dim=32,
+                prefill_len=16,
+                decode_steps=8,
+            )
+            if key == "fp32":
+                assert par["overall_max_abs_logit_diff"] < 1e-4, par
+                assert par["overall_top1_agreement_pct"] == 100.0, par
+            elif key == "fp16":
+                assert par["overall_top1_agreement_pct"] >= 99.0, par
+        print("[test] Stage 05 single-file KV-cache ONNX export (FP32/FP16/INT8) & ORT parity OK")
+
+
 if __name__ == "__main__":
     test_models_and_configs()
     test_datasets_training_sanity_and_eval()
     test_chained_harmonia_pipeline_local()
     test_stage04_5_ablation_local()
+    test_stage05_onnx_export_and_parity_local()
     test_colab_notebook_syntax()
     print("STAGE03_LOCAL_DRY_RUN_ALL_PASSED")

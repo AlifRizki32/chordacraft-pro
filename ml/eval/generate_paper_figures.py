@@ -368,6 +368,104 @@ def make_fig4_quality_gates() -> list[Path]:
     return _save_fig(fig, "fig4_quality_gates_comparison")
 
 
+def make_fig5_onnx_quantization_benchmark() -> list[Path]:
+    bench_path = PAPER_DIR / "04_ablation_and_onnx/onnx_parity_benchmark.json"
+    if not bench_path.exists():
+        return []
+    bench = json.loads(bench_path.read_text(encoding="utf-8"))
+    harm = bench["harmonia"]
+    grv = bench["groove"]
+
+    variants = ["pytorch_fp32", "onnx_fp32", "onnx_fp16", "onnx_int8"]
+    v_labels = ["PyTorch\nFP32", "ONNX\nFP32", "ONNX\nFP16", "ONNX\nINT8"]
+    x = np.arange(len(variants))
+    w = 0.35
+
+    fig, axes = plt.subplots(2, 2, figsize=(13.0, 8.6))
+    ax_size, ax_ppl = axes[0, 0], axes[0, 1]
+    ax_top1, ax_speed = axes[1, 0], axes[1, 1]
+
+    # (a) Model File Size (MB)
+    h_mb = [float(harm[k]["size_mb"]) for k in variants]
+    g_mb = [float(grv[k]["size_mb"]) for k in variants]
+    b1 = ax_size.bar(x - w / 2, h_mb, width=w, color=C_BLUE, edgecolor="#222222", linewidth=0.6, label="Harmonia (25.9M)")
+    b2 = ax_size.bar(x + w / 2, g_mb, width=w, color=C_PURPLE, edgecolor="#222222", linewidth=0.6, label="Groove (3.3M)")
+    ax_size.set_xticks(x, v_labels)
+    ax_size.set_ylabel("Single-File Size (MB)")
+    ax_size.set_ylim(0, max(h_mb) * 1.24)
+    ax_size.set_title("(a) Model Storage Footprint (Single-File CDN Weights)")
+    ax_size.legend(loc="upper right", fontsize=8.5)
+    for rect in b1:
+        val = rect.get_height()
+        ax_size.text(rect.get_x() + rect.get_width() / 2, val + 1.8, f"{val:.1f}", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_BLUE)
+    for rect in b2:
+        val = rect.get_height()
+        ax_size.text(rect.get_x() + rect.get_width() / 2, val + 1.8, f"{val:.1f}", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_PURPLE)
+
+    # (b) Validation Perplexity & < 2% Degradation Cap
+    h_ppl = [float(harm[k]["val_ppl"]) for k in variants]
+    g_ppl = [float(grv[k]["val_ppl"]) for k in variants]
+    b3 = ax_ppl.bar(x - w / 2, h_ppl, width=w, color=C_BLUE, edgecolor="#222222", linewidth=0.6, label="Harmonia Val PPL")
+    b4 = ax_ppl.bar(x + w / 2, g_ppl, width=w, color=C_PURPLE, edgecolor="#222222", linewidth=0.6, label="Groove Val PPL")
+    ax_ppl.axhline(h_ppl[0] * 1.02, color=C_BLUE, linestyle="--", linewidth=1.1, alpha=0.75, label="Harmonia +2% PPL Cap")
+    ax_ppl.axhline(g_ppl[0] * 1.02, color=C_PURPLE, linestyle=":", linewidth=1.3, alpha=0.85, label="Groove +2% PPL Cap")
+    ax_ppl.set_xticks(x, v_labels)
+    ax_ppl.set_ylabel("Validation Perplexity (Lower is Better)")
+    ax_ppl.set_ylim(0, max(g_ppl) * 1.32)
+    ax_ppl.set_title("(b) Validation Perplexity Stability (< 2% Degradation)")
+    ax_ppl.legend(loc="upper right", fontsize=8.0, ncol=2)
+    for rect in b3:
+        val = rect.get_height()
+        ax_ppl.text(rect.get_x() + rect.get_width() / 2, val + 0.12, f"{val:.3f}", ha="center", va="bottom", fontsize=7.8, fontweight="bold", color=C_BLUE)
+    for rect in b4:
+        val = rect.get_height()
+        ax_ppl.text(rect.get_x() + rect.get_width() / 2, val + 0.12, f"{val:.3f}", ha="center", va="bottom", fontsize=7.8, fontweight="bold", color=C_PURPLE)
+
+    # (c) Top-1 Token Agreement vs PyTorch FP32 (%)
+    onnx_keys = ["onnx_fp32", "onnx_fp16", "onnx_int8"]
+    ox = np.arange(len(onnx_keys))
+    o_labels = ["ONNX FP32", "ONNX FP16", "ONNX INT8"]
+    h_top1 = [float(harm[k]["overall_top1_agreement_pct"]) for k in onnx_keys]
+    g_top1 = [float(grv[k]["overall_top1_agreement_pct"]) for k in onnx_keys]
+    b5 = ax_top1.bar(ox - w / 2, h_top1, width=w, color=C_GREEN, edgecolor="#222222", linewidth=0.6, label="Harmonia Top-1 (%)")
+    b6 = ax_top1.bar(ox + w / 2, g_top1, width=w, color=C_ORANGE, edgecolor="#222222", linewidth=0.6, label="Groove Top-1 (%)")
+    ax_top1.axhline(99.0, color="#333333", linestyle="--", linewidth=1.1, label="FP16 Target (≥ 99%)")
+    ax_top1.axhline(95.0, color=C_RED, linestyle=":", linewidth=1.3, label="INT8 Target (≥ 95%)")
+    ax_top1.set_xticks(ox, o_labels)
+    ax_top1.set_ylabel("Top-1 Agreement vs PyTorch FP32 (%)")
+    ax_top1.set_ylim(88.0, 103.2)
+    ax_top1.set_title("(c) Prefill + Multi-Step KV-Cache Top-1 Token Parity")
+    ax_top1.legend(loc="lower left", fontsize=8.0, ncol=2)
+    for rect in b5:
+        val = rect.get_height()
+        ax_top1.text(rect.get_x() + rect.get_width() / 2, val + 0.35, f"{val:.1f}%", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_GREEN)
+    for rect in b6:
+        val = rect.get_height()
+        ax_top1.text(rect.get_x() + rect.get_width() / 2, val + 0.35, f"{val:.1f}%", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_ORANGE)
+
+    # (d) 8-Bar Autoregressive KV-Cache Speed (tok/s) + TTFT Annotation
+    h_tps = [float(harm[k]["decode_tokens_per_sec"]) for k in variants]
+    g_tps = [float(grv[k]["decode_tokens_per_sec"]) for k in variants]
+    b7 = ax_speed.bar(x - w / 2, h_tps, width=w, color=C_BLUE, edgecolor="#222222", linewidth=0.6, label="Harmonia + Rust Grammar (tok/s)")
+    b8 = ax_speed.bar(x + w / 2, g_tps, width=w, color=C_PURPLE, edgecolor="#222222", linewidth=0.6, label="Groove 8-Bar KV-Cache (tok/s)")
+    ax_speed.set_xticks(x, v_labels)
+    ax_speed.set_ylabel("Decode Throughput (tokens / sec)")
+    ax_speed.set_ylim(0, max(max(h_tps), max(g_tps)) * 1.28)
+    ax_speed.set_title("(d) CPU/WASM-Sim 8-Bar Inference Speed & TTFT")
+    ax_speed.legend(loc="upper left", fontsize=8.2)
+    for idx, rect in enumerate(b7):
+        val = rect.get_height()
+        ttft = float(harm[variants[idx]]["ttft_ms_mean"])
+        ax_speed.text(rect.get_x() + rect.get_width() / 2, val + 3.0, f"{val:.0f}\n({ttft:.0f}ms)", ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=C_BLUE)
+    for idx, rect in enumerate(b8):
+        val = rect.get_height()
+        ttft = float(grv[variants[idx]]["ttft_ms_mean"])
+        ax_speed.text(rect.get_x() + rect.get_width() / 2, val + 3.0, f"{val:.0f}\n({ttft:.0f}ms)", ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=C_PURPLE)
+
+    fig.tight_layout()
+    return _save_fig(fig, "fig5_onnx_quantization_benchmark")
+
+
 def generate_all() -> dict[str, list[str]]:
     configure_style()
     outputs = {
@@ -376,6 +474,9 @@ def generate_all() -> dict[str, list[str]]:
         "fig3_groove_training_curves": [str(p) for p in make_fig3_groove_curves()],
         "fig4_quality_gates_comparison": [str(p) for p in make_fig4_quality_gates()],
     }
+    fig5 = make_fig5_onnx_quantization_benchmark()
+    if fig5:
+        outputs["fig5_onnx_quantization_benchmark"] = [str(p) for p in fig5]
     return outputs
 
 

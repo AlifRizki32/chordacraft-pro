@@ -1,0 +1,71 @@
+{
+  "repo_id": "Jamaludinnnnm/chordacraft-onnx",
+  "public": true,
+  "hf_commit_url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/commit/6b3ec7799145dbfa1cb132279c9eec95270b1f17",
+  "uploaded_files": [
+    "README.md",
+    "models.json",
+    "vocab.json",
+    "harmonia-int8.onnx",
+    "harmonia-fp16.onnx",
+    "groove-int8.onnx",
+    "groove-fp16.onnx"
+  ],
+  "http_head_checks": [
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/models.json",
+      "status_code": 200,
+      "expected_bytes": 8976,
+      "content_length": 8976,
+      "final_url_host": "huggingface.co",
+      "cors_allow_origin": "https://huggingface.co",
+      "verified_200_ok": true
+    },
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/vocab.json",
+      "status_code": 200,
+      "expected_bytes": 15157,
+      "content_length": 15157,
+      "final_url_host": "huggingface.co",
+      "cors_allow_origin": "https://huggingface.co",
+      "verified_200_ok": true
+    },
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/harmonia-int8.onnx",
+      "status_code": 200,
+      "expected_bytes": 28462417,
+      "content_length": 28462417,
+      "final_url_host": "us.aws.cdn.hf.co",
+      "cors_allow_origin": "*",
+      "verified_200_ok": true
+    },
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/harmonia-fp16.onnx",
+      "status_code": 200,
+      "expected_bytes": 52875708,
+      "content_length": 52875708,
+      "final_url_host": "us.aws.cdn.hf.co",
+      "cors_allow_origin": "*",
+      "verified_200_ok": true
+    },
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/groove-int8.onnx",
+      "status_code": 200,
+      "expected_bytes": 4208417,
+      "content_length": 4208417,
+      "final_url_host": "us.aws.cdn.hf.co",
+      "cors_allow_origin": "*",
+      "verified_200_ok": true
+    },
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/groove-fp16.onnx",
+      "status_code": 200,
+      "expected_bytes": 6978251,
+      "content_length": 6978251,
+      "final_url_host": "us.aws.cdn.hf.co",
+      "cors_allow_origin": "*",
+      "verified_200_ok": true
+    }
+  ],
+  "all_urls_200_ok": true
+}

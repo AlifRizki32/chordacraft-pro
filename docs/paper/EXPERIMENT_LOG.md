@@ -4,7 +4,7 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
 
 ---
 
-## 1. Ringkasan Eksekusi & Komputasi (Tahap 01–04D)
+## 1. Ringkasan Eksekusi & Komputasi (Tahap 01–05)
 
 | Tahap | Deskripsi | Platform / Akselerator | Durasi | Status | Commit / Artefak |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -13,7 +13,8 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
 | **03** | Mesin training DDP, `audit_gate.py` (LOCKED), sanity check T4 (overfit `0.0461`, VRAM `8.77 GB`, `10,560 tok/s`, resume diff `3.81e-6`) | Google Colab `1× Tesla T4` | `~12 mnt` | `GO` | `c4d60c0` |
 | **04A** | Baseline Markov 4-gram (Harmonia & Groove) + Training **Groove v1** + 10 audit `.mid`/`.wav` | Kaggle `Tesla T4` (`SDPA=efficient_attention`, `AdamW_fused`) | `5.93 mnt` | `GO` (`gate_passed: true`) | `bfa5591`, `03_eval_reports/groove_v1_audit_report.json` |
 | **04B–D** | Pipeline berantai **Harmonia S1 → S2 FIM → S3 Polish** + Evaluasi Terkunci + 10 audit `.mid`/`.wav` | Kaggle `2× Tesla T4 DDP` (`torchrun`, packing `train`, `SDPA=efficient_attention`) | `277.97 mnt` (`4.63 jam`) | **Training `done`**, Eval `4/6 gate` *(Asimetri prompt KL + unconstrained)* | `ae62786`, `03_eval_reports/harmonia_final_audit_report.json` |
-| **04.5** | Fair Re-Eval (`test_refs` identik) & Studi Ablasi Decoding (**Mode A** vs **Mode B**: Rust `PyGrammarSampler` + Chord Guidance + Humanizer) | Lokal CPU (`KV-cache`, `24 batches`, FluidSynth) | `~10 mnt` | **`GO` (`6/6 gate` Mode A & Mode B)** | `03_eval_reports/harmonia_ablation_decoding.json`, `figures/fig4_quality_gates_comparison.*` |
+| **04.5** | Fair Re-Eval (`test_refs` identik) & Studi Ablasi Decoding (**Mode A** vs **Mode B**: Rust `PyGrammarSampler` + Chord Guidance + Humanizer) | Lokal CPU (`KV-cache`, `24 batches`, FluidSynth) | `~10 mnt` | **`GO` (`6/6 gate` Mode A & Mode B)** | `48f3c75`, `03_eval_reports/harmonia_ablation_decoding.json`, `figures/fig4_quality_gates_comparison.*` |
+| **05** | Ekspor ONNX KV-Cache (`opset 17`, 1 file), Kuantisasi Hybrid INT8 & FP16, Benchmark Paritas/Latensi 8 Bar, & Rilis CDN Publik `Jamaludinnnnm/chordacraft-onnx` (`HTTP HEAD 200 OK`) | Lokal CPU (`onnxruntime 1.31.1`, `4 threads`, WASM-sim) | `~9 mnt` | **`GO` (`all_targets_passed: true`)** | `04_ablation_and_onnx/onnx_parity_benchmark.json`, `figures/fig5_onnx_quantization_benchmark.*` |
 
 ---
 
@@ -112,6 +113,30 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
 
 ---
 
-## 6. Daftar Tahap Berikutnya
-- **Tahap 05** *(menunggu GO dari Stop Gate 04.5)*: Ekspor ONNX FP32/FP16 & Kuantisasi INT8 + Paritas Token → arsip di `docs/paper/04_ablation_and_onnx/`.
-- **Tahap 06** *(belum dijalankan)*: Web Studio + Benchmark Latensi + Human Listening Test → arsip di `docs/paper/05_listening_test/`.
+## 6. Tahap 05 — Ekspor ONNX KV-Cache, Kuantisasi INT8/FP16 & Benchmark Paritas (`onnxruntime-web`)
+
+1. **Desain Graf ONNX KV-Cache Satu File (`opset 17`):**
+   - `LlamaKVCacheONNXWrapper` (`ml/export/export_onnx.py`) mengekspor graf tensor murni tanpa ketergantungan objek `DynamicCache`, memakai tensor datar `input_ids`, `position_ids`, `past_key_values.{i}.{key,value}` → `logits`, `present_key_values.{i}.{key,value}`, tabel RoPE statis terkomputasi, serta bias kausal `-1e4` (aman dari *overflow* IEEE-754 float16 `±65504`).
+   - Seluruh varian terkemas dalam **1 file tunggal** (`save_as_external_data=False`, nol sidecar `.onnx.data`). Kuantisasi INT8 memakai skema **Hybrid `QUInt8`** (`op_types=['MatMul','Gemm']` dengan proyeksi akhir `/lm_head/MatMul` dipertahankan FP32) sehingga bebas dari saturasi *U8S8* pada x86/WASM SIMD sekaligus menjaga presisi logit output.
+
+2. **Tabel Ablasi Kuantisasi, Paritas Token & Latensi 8 Bar (`CPUExecutionProvider`, 4 Thread — Simulasi WASM):**
+
+| Model & Varian | Ukuran Berkas | `max_abs_logit_diff` | Top-1 Agreement (`1280` pos) | Decode KV Top-1 | `Val PPL` (`Δ%` vs PT FP32) | `TTFT` Mean (`p50`) | Decode `tok/s` (8 Bar) | Validitas MIDI |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Harmonia — PyTorch FP32** | `98.79 MB` | `0.0` *(Ref)* | `100.00%` | `100.00%` | `1.4538` (`0.00%`) | `156.17 ms` (`94.06 ms`) | `36.39 tok/s` | `100.0%` |
+| **Harmonia — ONNX FP32** | `100.61 MB` | `1.3e-5` | **`100.00%`** | `100.00%` | `1.4538` (`0.00%`) | `27.45 ms` (`26.71 ms`) | `63.11 tok/s` | `100.0%` |
+| **Harmonia — ONNX FP16** | **`50.43 MB`** | `0.017938` | **`100.00%`** *(≥99%)* | `100.00%` | `1.4538` (`+0.0003%`) | `33.60 ms` (`29.56 ms`) | `48.01 tok/s` | `100.0%` |
+| **Harmonia — ONNX INT8** | **`27.14 MB`** *(3.64× hemat)* | `2.949035` | **`96.33%`** *(≥95%)* | **`99.22%`** | `1.4632` (**`+0.65%`** `<2%`) | **`27.12 ms`** (`24.74 ms`) | **`103.86 tok/s`** *(2.85× cepat)* | `100.0%` |
+| **Groove — PyTorch FP32** | `12.45 MB` | `0.0` *(Ref)* | `100.00%` | `100.00%` | `5.3228` (`0.00%`) | `9.57 ms` (`10.15 ms`) | `129.81 tok/s` | `100.0%` |
+| **Groove — ONNX FP32** | `13.18 MB` | `1.1e-5` | **`100.00%`** | `100.00%` | `5.3228` (`0.00%`) | `3.86 ms` (`3.81 ms`) | `248.13 tok/s` | `100.0%` |
+| **Groove — ONNX FP16** | **`6.66 MB`** | `0.011809` | **`99.92%`** *(≥99%)* | `100.00%` | `5.3228` (`+0.0003%`) | `5.34 ms` (`3.33 ms`) | `171.87 tok/s` | `100.0%` |
+| **Groove — ONNX INT8** | **`4.01 MB`** *(3.10× hemat)* | `0.648427` | **`97.66%`** *(≥95%)* | **`98.44%`** | `5.3182` (**`-0.08%`** `<2%`) | **`4.15 ms`** (`2.79 ms`) | **`330.53 tok/s`** *(2.55× cepat)* | `100.0%` |
+
+3. **Distribusi CDN Publik (`Jamaludinnnnm/chordacraft-onnx`):**
+   - Berkas `harmonia-int8.onnx` (`27.14 MB`), `harmonia-fp16.onnx` (`50.43 MB`), `groove-int8.onnx` (`4.01 MB`), `groove-fp16.onnx` (`6.66 MB`), `models.json` (lengkap dengan SHA-256 & skema KV-cache), dan `vocab.json` telah diunggah ke repo publik Hugging Face dan terverifikasi `HTTP HEAD 200 OK` tanpa token.
+   - Total unduhan bundel default perangkat mobile & desktop standar (`harmonia-int8` + `groove-int8`) hanya **`31.16 MB`**, dan menghasilkan **8 bar penuh piano polifonik + drum dalam ~4.45 detik** (`3.36 dtk` Harmonia + `1.09 dtk` Groove) di CPU 4-thread.
+
+---
+
+## 7. Daftar Tahap Berikutnya
+- **Tahap 06** *(menunggu GO dari Stop Gate 05)*: Web Studio (`onnxruntime-web` + Rust WASM + Web Audio + IndexedDB + Cache API) + Benchmark Latensi Browser/Mobile + Human Listening Test → arsip di `docs/paper/05_listening_test/`.
