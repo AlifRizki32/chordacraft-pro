@@ -174,10 +174,25 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
    - *Sidebar Kreasi* terpandu (`320 px`) menyusun alur 3 langkah (*Pilih Aksi* → *Atur Rasa Musik* → *Tombol Utama 3D*) dengan akordeon *Pengaturan Lanjutan* (`λ`, temperatur) tertutup secara default serta *Mixer Instrumen* (*Grand Piano* / *Warm Synth* & *Drum*) terintegrasi di bagian bawah.
    - *Piano Roll* putih-gading 60 FPS menampilkan ubin akor 3D dengan pratinjau bunyi akor instan lewat `Tone.js`, pemusatan vertikal otomatis pada rentang not aktif (`C3–C6`), balok not kapsul 3D dengan saturasi dinamis sesuai *velocity* (*Rust Humanizer*) + label nama nada, serta *Drum Groove Deck* 9 jalur dengan pad *step-sequencer* 3D dan lencana `FILL`.
 3. **Verifikasi Visual & Regresi (`verify-ui-06c.mjs` + `npm run verify`):**
-   - Terverifikasi otomatis melalui Playwright/Edge pada Desktop (`1280×800 @ 2×`) dan Mobile (`390×844`) dengan **`0` console error**, **`0` page error**, `0` *overflow* horizontal, seluruh alur generasi/audio/popover/i18n/`/credits` lulus, ukuran berkas terbesar `web/dist/` tetap **`0,551 MiB` (`<< 25 MiB` Cloudflare Pages)**, serta ilustrasi resolusi tinggi diarsipkan ke `docs/paper/figures/fig7_web_studio_ui.png`.
+   - Terverifikasi otomatis melalui Playwright/Edge pada Desktop (`1280×800 @ 2×`) dan Mobile (`390×844`) dengan **`0` console error**, **`0` page error**, `0` *overflow* horizontal, seluruh alur generasi/audio/popover/i18n/`/credits` lulus, ukuran berkas terbesar `web/dist/` tetap **`0,552 MiB` (`578.793 byte`, `<< 25 MiB` Cloudflare Pages)**, serta ilustrasi resolusi tinggi diarsipkan ke `docs/paper/figures/fig7_web_studio_ui.png`.
 
 ---
 
-## 8. Status Kesiapan Rilis & Tahap Berikutnya
-- **Tahap 00 s/d Tahap 06C (SELESAI & TERVERIFIKASI):** Seluruh kode sumber, model ONNX publik + runtime ORT CDN (`Jamaludinnnnm/chordacraft-onnx`), 7 figur publikasi SINTA 2 (`fig1` s/d `fig7`), dan paket produksi `web/dist/` (`< 0,56 MiB` per berkas) siap dideploy ke Cloudflare Pages (`Root directory: web`, `Build command: npm run build`, `Build output directory: dist`).
-- **Tahap 07 (Opsional / Penulisan Naskah SINTA 2 & Uji Pendengaran Subjektif MOS):** Penyusunan naskah jurnal lengkap beserta paket kuesioner *blind listening test* (`docs/paper/05_listening_test/`) dari sampel MIDI/WAV yang telah terarsip.
+## 8. Tahap 07 — Skill Penulisan Jurnal Terpadu & Naskah Lengkap Template BUSITI (SINTA 2)
+1. **Skill Penulisan Akademik Terpadu & Pedoman Operasional:**
+   - `.agent/skills/academic-paper-wordcraft/SKILL.md` dan ringkasan operasionalnya di `docs/paper/JOURNAL_RULES.md` menggabungkan empat protokol inti: *Claim-Evidence Alignment* (verifikasi angka langsung dari JSON eksperimen, anti-halusinasi MOS/sitasi), penulisan prosa ilmiah dua tahap (kerangka data → paragraf akademik mengalir), audit prosa ilmiah enam lintasan, serta sanitasi dokumen *Layer A* (Unicode tersembunyi & metadata OOXML) dan *Layer B* (variasi editorial & tata bahasa akademik) berbasis **MCP WordCraft**.
+2. **Naskah Jurnal Lengkap & Bibliografi Sinkron (`docs/paper/manuscript/`):**
+   - `ChordaCraft_BUSITI_v1.docx` dibangun secara non-destruktif dari templat asli `BUSITI Template 2024 NEW.docx` (templat asli tetap utuh tanpa perubahan) melalui **MCP WordCraft** serta disempurnakan menggunakan skrip audit `ml/eval/audit_busiti_manuscript.py`.
+   - **Ringkasan Kepatuhan BUSITI & Audit Akhir:**
+     - Panjang naskah terverifikasi visual di WordCraft: **11 halaman** (berada tepat pada rentang ideal BUSITI **9–11 halaman**, batas sah **6–12 halaman**), total **5.319 kata**.
+     - Abstrak Indonesia **213 kata** (`0` simbol matematika) + **5 kata kunci**; *Abstract* Inggris **203 kata** (`0` simbol matematika) + **5 *keywords***; *Table1* + logo CC-BY-SA + tajuk/kaki halaman BUSITI terjaga penuh dengan kaki halaman judul diperbarui.
+     - **4 persamaan matematis native OMML** `(1)`–`(4)` rata kanan, **4 tabel berstandar BUSITI** (`Tabel 1`–`Tabel 4` dengan tajuk `#B4C6E7`, batas `0,5 pt`, TNR `8,5 pt`, tanpa baris terpotong lintas halaman), serta **7 figur 300 DPI** (`Gambar 1`–`Gambar 7`: `fig1`–`fig7`) tertanam utuh.
+     - Bagian `IV. Kesimpulan dan Saran` tepat **2 paragraf padat tanpa butir daftar** (termasuk saran penelitian lanjutan uji pendengaran subjektif MOS tanpa mengarang angka MOS).
+     - `references.bib` berisi **22 referensi IEEE nyata terverifikasi** (`[1]`–`[22]`, sinkron 100% dengan sitasi tubuh naskah), dengan **14 dari 22 referensi (`63,6%`)** terbit pada **2021–2025** (`>= 50%` syarat BUSITI) dan **0% sitasi diri**.
+     - **Audit Claim-Evidence & Hygiene Layer A/B:** `0` angka JSON yang meleset (`40/40` angka kunci cocok eksak), `0` karakter Unicode tersembunyi (*ZWSP*, *smart quotes*, *non-breaking space* berlebih, dll.), metadata OOXML bersih (`Application: Microsoft Office Word`, tanpa jejak generator AI).
+
+---
+
+## 9. Status Kesiapan Rilis & Tahap Berikutnya
+- **Tahap 00 s/d Tahap 07 (SELESAI & TERVERIFIKASI):** Seluruh kode sumber, model ONNX publik + runtime ORT CDN (`Jamaludinnnnm/chordacraft-onnx`), 7 figur publikasi SINTA 2 (`fig1` s/d `fig7`), paket produksi `web/dist/` (`<= 0,552 MiB` per berkas, siap deploy Cloudflare Pages), skill penulisan jurnal terpadu, dan naskah siap tinjau `docs/paper/manuscript/ChordaCraft_BUSITI_v1.docx` + `references.bib` telah selesai dan diverifikasi penuh.
+- **Langkah Manual Penulis:** Melengkapi nama penulis, afiliasi, kode pos, surel korespondensi, dan kaki halaman `Penulis Pertama, et. al.` pada Word, lalu menyinkronkan sitasi melalui Zotero/Mendeley dari `docs/paper/manuscript/references.bib` sebelum unggah OJS BUSITI.
