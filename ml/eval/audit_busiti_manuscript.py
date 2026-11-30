@@ -327,6 +327,76 @@ def sync_busiti_headings(doc_xml: str) -> tuple[str, int]:
     return _serialize_ooxml(root), synced
 
 
+def normalize_eqarr_ampersands_to_matrix(doc_xml: str) -> tuple[str, int]:
+    """Convert any <m:eqArr> containing literal '&' alignment markers into a clean 2-column left-aligned <m:m> OMML matrix."""
+    m_ns = OOXML_NS_MAP["m"]
+    w_ns = OOXML_NS_MAP["w"]
+
+    def _m(tag: str) -> str:
+        return f"{{{m_ns}}}{tag}"
+
+    root = _parse_ooxml_document(doc_xml)
+    converted = 0
+    for eq_arr in root.findall(f".//{_m('eqArr')}"):
+        rows_e = eq_arr.findall(_m("e"))
+        if not rows_e or not any("&" in "".join(r.itertext()) for r in rows_e):
+            continue
+        parent = eq_arr.getparent()
+        if parent is None:
+            continue
+
+        mat = LET.Element(_m("m"))
+        mPr = LET.SubElement(mat, _m("mPr"))
+        LET.SubElement(mPr, _m("plcHide"), {_m("val"): "1"})
+        mcs = LET.SubElement(mPr, _m("mcs"))
+        mc = LET.SubElement(mcs, _m("mc"))
+        mcPr = LET.SubElement(mc, _m("mcPr"))
+        LET.SubElement(mcPr, _m("count"), {_m("val"): "2"})
+        LET.SubElement(mcPr, _m("mcJc"), {_m("val"): "left"})
+        ctrlPr = LET.SubElement(mPr, _m("ctrlPr"))
+        rPr = LET.SubElement(ctrlPr, f"{{{w_ns}}}rPr")
+        LET.SubElement(rPr, f"{{{w_ns}}}rFonts", {f"{{{w_ns}}}ascii": "Cambria Math", f"{{{w_ns}}}hAnsi": "Cambria Math"})
+        LET.SubElement(rPr, f"{{{w_ns}}}i")
+
+        for row_e in rows_e:
+            mr = LET.SubElement(mat, _m("mr"))
+            col1 = LET.SubElement(mr, _m("e"))
+            col2 = LET.SubElement(mr, _m("e"))
+            in_col2 = False
+            for child in list(row_e):
+                row_e.remove(child)
+                if not in_col2 and child.tag == _m("r"):
+                    t_el = child.find(_m("t"))
+                    if t_el is not None and t_el.text and "&" in t_el.text:
+                        before, after = t_el.text.split("&", 1)
+                        converted += 1
+                        in_col2 = True
+                        if before:
+                            c1_run = LET.fromstring(LET.tostring(child))
+                            c1_t = c1_run.find(_m("t"))
+                            assert c1_t is not None
+                            c1_t.text = before.rstrip() + "   "
+                            col1.append(c1_run)
+                        after_clean = after.lstrip()
+                        if after_clean:
+                            c2_run = LET.fromstring(LET.tostring(child))
+                            c2_t = c2_run.find(_m("t"))
+                            assert c2_t is not None
+                            c2_t.text = after_clean
+                            col2.append(c2_run)
+                        continue
+                if not in_col2:
+                    col1.append(child)
+                else:
+                    col2.append(child)
+
+        eq_idx = list(parent).index(eq_arr)
+        parent.remove(eq_arr)
+        parent.insert(eq_idx, mat)
+
+    return _serialize_ooxml(root), converted
+
+
 def clean_docx_layer_a(
     docx_path: Path,
     short_running_title: str | None = None,
@@ -340,6 +410,7 @@ def clean_docx_layer_a(
     footer_updated = False
     tables_styled = 0
     headings_synced = 0
+    omml_ampersands_converted = 0
 
     with zipfile.ZipFile(docx_path, "r") as zin, zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
@@ -349,6 +420,7 @@ def clean_docx_layer_a(
             ):
                 xml_str = data.decode("utf-8")
                 if item.filename == "word/document.xml":
+                    xml_str, omml_ampersands_converted = normalize_eqarr_ampersands_to_matrix(xml_str)
                     if sync_headings:
                         xml_str, headings_synced = sync_busiti_headings(xml_str)
                     if polish_tables:
@@ -378,6 +450,7 @@ def clean_docx_layer_a(
         "footer_updated": footer_updated,
         "tables_styled": tables_styled,
         "headings_synced": headings_synced,
+        "omml_ampersands_converted": omml_ampersands_converted,
     }
 
 
@@ -407,7 +480,9 @@ def audit_manuscript(docx_path: Path, bib_path: Path, wordcraft_pages: int | Non
     # Extract paragraphs and tables
     blocks = list(body)
     paragraphs_text: list[str] = []
-    omath_count = len(root.findall(".//m:oMath", ns))
+    omath_nodes = root.findall(".//m:oMath", ns)
+    omath_count = len(omath_nodes)
+    omml_literal_ampersand_count = sum("".join(om.itertext()).count("&") for om in omath_nodes)
 
     # Extract Abstract ID & EN from Table1 (first table in body)
     tables = [el for el in blocks if el.tag.endswith("}tbl")]
@@ -513,6 +588,7 @@ def audit_manuscript(docx_path: Path, bib_path: Path, wordcraft_pages: int | Non
         "conclusion_paragraphs": len(conc_paras),
         "conclusion_has_bullets_or_numbering": conc_has_numpr,
         "native_omml_equations": omath_count,
+        "omml_literal_ampersand_count": omml_literal_ampersand_count,
         "equations_cited": eq_cited,
         "figures_captions": fig_captions,
         "figures_cited": fig_cited,
