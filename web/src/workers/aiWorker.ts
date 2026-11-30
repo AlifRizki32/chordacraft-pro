@@ -314,14 +314,14 @@ async function getOrCreateSession(modelKey: string): Promise<{ session: ort.Infe
       executionProviders: epList,
       graphOptimizationLevel: 'all',
     });
-    usedBackend = epList[0] === 'webgpu' ? 'webgpu' : self.crossOriginIsolated ? 'wasm-mt-simd' : 'wasm-1t-simd';
+    usedBackend = epList[0] === 'webgpu' ? 'webgpu' : 'wasm-simd';
   } catch (err) {
     if (epList[0] === 'webgpu') {
       session = await ort.InferenceSession.create(modelBytes, {
         executionProviders: ['wasm'],
         graphOptimizationLevel: 'all',
       });
-      usedBackend = self.crossOriginIsolated ? 'wasm-mt-simd' : 'wasm-1t-simd';
+      usedBackend = 'wasm-simd';
     } else {
       throw err;
     }
@@ -829,9 +829,12 @@ async function ensureInitialized(): Promise<void> {
     if (!vResp.ok) throw new Error(`Failed loading /vocab.json: HTTP ${vResp.status}`);
     vocabMeta = (await vResp.json()) as VocabJsonShape;
   }
-  ort.env.wasm.wasmPaths = '/ort/';
+  ort.env.wasm.wasmPaths = new URL('/ort/', self.location.origin).href;
   ort.env.wasm.simd = true;
-  ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(4, navigator.hardwareConcurrency || 4)) : 1;
+  ort.env.wasm.proxy = false;
+  // Nested Emscripten em-pthread sub-workers inside a module Web Worker deadlock in Chromium;
+  // keeping ORT WASM at 1 thread inside this dedicated Worker preserves 60 FPS UI & full SIMD.
+  ort.env.wasm.numThreads = 1;
   webGpuSupported = await detectWebGpu();
 }
 

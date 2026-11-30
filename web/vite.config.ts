@@ -1,4 +1,7 @@
-import { defineConfig } from 'vite';
+import fs from 'node:fs';
+import path from 'node:path';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
@@ -7,8 +10,49 @@ const COOP_COEP_HEADERS = {
   'Cross-Origin-Embedder-Policy': 'credentialless',
 };
 
+function serveOrtRuntimePlugin(): Plugin {
+  const ortDistDir = path.resolve(__dirname, 'node_modules/onnxruntime-web/dist');
+  const publicOrtDir = path.resolve(__dirname, 'public/ort');
+
+  const ortMiddleware = (req: IncomingMessage, res: ServerResponse, next: () => void) => {
+    const rawUrl = req.url ?? '/';
+    const cleanPath = rawUrl.split('?')[0];
+    const fileName = path.basename(cleanPath);
+    if (!fileName || (!fileName.endsWith('.mjs') && !fileName.endsWith('.wasm'))) {
+      next();
+      return;
+    }
+
+    const candidates = [path.join(ortDistDir, fileName), path.join(publicOrtDir, fileName)];
+    const targetFile = candidates.find((p) => fs.existsSync(p) && fs.statSync(p).isFile());
+    if (!targetFile) {
+      next();
+      return;
+    }
+
+    res.statusCode = 200;
+    res.setHeader(
+      'Content-Type',
+      fileName.endsWith('.mjs') ? 'application/javascript; charset=utf-8' : 'application/wasm',
+    );
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('Cache-Control', 'no-cache');
+    fs.createReadStream(targetFile).pipe(res);
+  };
+
+  return {
+    name: 'serve-ort-runtime',
+    configureServer(server) {
+      server.middlewares.use('/ort', ortMiddleware);
+    },
+    configurePreviewServer(server) {
+      server.middlewares.use('/ort', ortMiddleware);
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [react(), tailwindcss()],
+  plugins: [serveOrtRuntimePlugin(), react(), tailwindcss()],
   server: {
     headers: COOP_COEP_HEADERS,
     fs: {
