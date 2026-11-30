@@ -23,23 +23,32 @@ export const GROOVE_STYLES = [
   'other',
 ] as const;
 
+export const QUICK_GROOVE_STYLES = [
+  { label: 'Pop', idx: 6 },
+  { label: 'Rock', idx: 0 },
+  { label: 'Jazz', idx: 2 },
+  { label: 'Funk', idx: 1 },
+  { label: 'Lo-Fi', idx: 4 },
+] as const;
+
 export interface DrumLaneSpec {
   gmPitch: number;
   label: string;
   short: string;
   color: string;
+  colorEnd: string;
 }
 
 export const DRUM_LANES: DrumLaneSpec[] = [
-  { gmPitch: 49, label: 'Crash', short: 'CRSH', color: '#f59e0b' },
-  { gmPitch: 51, label: 'Ride', short: 'RIDE', color: '#eab308' },
-  { gmPitch: 46, label: 'Open HH', short: 'OHH', color: '#38bdf8' },
-  { gmPitch: 42, label: 'Closed HH', short: 'CHH', color: '#0ea5e9' },
-  { gmPitch: 50, label: 'High Tom', short: 'TOM1', color: '#a78bfa' },
-  { gmPitch: 47, label: 'Mid Tom', short: 'TOM2', color: '#8b5cf6' },
-  { gmPitch: 43, label: 'Low Tom', short: 'TOM3', color: '#7c3aed' },
-  { gmPitch: 38, label: 'Snare', short: 'SNR', color: '#f472b6' },
-  { gmPitch: 36, label: 'Kick', short: 'KICK', color: '#fb7185' },
+  { gmPitch: 49, label: 'Crash', short: 'CRSH', color: '#F59E0B', colorEnd: '#FBBF24' },
+  { gmPitch: 51, label: 'Ride', short: 'RIDE', color: '#F97316', colorEnd: '#FB923C' },
+  { gmPitch: 46, label: 'Open HH', short: 'OHH', color: '#0EA5E9', colorEnd: '#38BDF8' },
+  { gmPitch: 42, label: 'Closed HH', short: 'CHH', color: '#38BDF8', colorEnd: '#60A5FA' },
+  { gmPitch: 50, label: 'High Tom', short: 'TOM1', color: '#8B5CF6', colorEnd: '#A78BFA' },
+  { gmPitch: 47, label: 'Mid Tom', short: 'TOM2', color: '#7C3AED', colorEnd: '#8B5CF6' },
+  { gmPitch: 43, label: 'Low Tom', short: 'TOM3', color: '#6366F1', colorEnd: '#818CF8' },
+  { gmPitch: 38, label: 'Snare', short: 'SNARE', color: '#F46B6B', colorEnd: '#FB923C' },
+  { gmPitch: 36, label: 'Kick', short: 'KICK', color: '#E11D48', colorEnd: '#F46B6B' },
 ];
 
 export function harmoniaPositionsPerBar(timeSig: string): number {
@@ -197,11 +206,11 @@ export const STARTER_PRESETS: PresetStarter[] = [
   },
   {
     id: 'lofi-minor',
-    name: 'Lo-Fi Minor (Dm - Bb - F - C)',
+    name: 'Lo-Fi Chill (Dm7 – Bb – F – C)',
     subtitle: '81 BPM · 4/4 · D Minor · 4 Bars',
     build: () => ({
       id: 'default-project',
-      title: 'Lo-Fi Minor (Dm - Bb - F - C)',
+      title: 'Lo-Fi Chill',
       updatedAtUtc: new Date().toISOString(),
       piano: {
         header: {

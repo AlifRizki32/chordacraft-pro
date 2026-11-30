@@ -1,30 +1,31 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
-  Cpu,
-  Database,
+  AudioLines,
+  ChevronDown,
+  Disc3,
   Drum,
-  HardDriveDownload,
-  Info,
+  FastForward,
   Layers,
   Piano,
-  Sparkles,
+  SlidersHorizontal,
   Square,
   Trash2,
-  Wand2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { GROOVE_STYLES } from '../data/presets';
+import { PianoVoicePreference } from '../audio/audioEngine';
+import { QUICK_GROOVE_STYLES } from '../data/presets';
 import { TranslationDict } from '../i18n/translations';
 import {
   AiMode,
   DownloadProgress,
   GenerationTelemetry,
-  PrecisionBundle,
+  MixerState,
 } from '../types/music';
 
 interface AiControlPanelProps {
   t: TranslationDict;
   mode: AiMode;
-  precision: PrecisionBundle;
   targetBars: number;
   density: number;
   temperature: number;
@@ -35,14 +36,12 @@ interface AiControlPanelProps {
   grooveStyleIdx: number;
   grooveFillBar: number;
   isGenerating: boolean;
-  cachedModels: string[];
-  cachedBytesTotal: number;
-  webGpuAvailable: boolean;
   downloadProgress: DownloadProgress | null;
   telemetry: GenerationTelemetry | null;
   errorMsg: string | null;
+  mixer: MixerState;
+  pianoVoicePref: PianoVoicePreference;
   onChangeMode: (m: AiMode) => void;
-  onChangePrecision: (p: PrecisionBundle) => void;
   onChangeTargetBars: (n: number) => void;
   onChangeDensity: (d: number) => void;
   onChangeTemperature: (t: number) => void;
@@ -52,24 +51,25 @@ interface AiControlPanelProps {
   onChangeGrooveFillBar: (barIdx: number) => void;
   onGenerate: () => void;
   onCancel: () => void;
-  onPreload: () => void;
-  onClearCache: () => void;
   onAutoDetectChords: () => void;
+  onChangeMixer: (mixer: MixerState) => void;
+  onChangePianoVoice: (pref: PianoVoicePreference) => void;
+  onClearPiano: () => void;
+  onClearDrums: () => void;
 }
 
-const MODE_ICONS: Record<AiMode, React.ReactNode> = {
-  chords_to_piano: <Piano className="h-3.5 w-3.5 shrink-0" />,
-  continue: <Sparkles className="h-3.5 w-3.5 shrink-0" />,
-  infill: <Layers className="h-3.5 w-3.5 shrink-0" />,
-  add_groove: <Drum className="h-3.5 w-3.5 shrink-0" />,
-};
-
 const MODE_IDS: AiMode[] = ['chords_to_piano', 'continue', 'infill', 'add_groove'];
+
+const MODE_ICONS: Record<AiMode, React.ReactNode> = {
+  chords_to_piano: <Piano className="h-4 w-4 shrink-0" />,
+  continue: <FastForward className="h-4 w-4 shrink-0" />,
+  infill: <Layers className="h-4 w-4 shrink-0" />,
+  add_groove: <Drum className="h-4 w-4 shrink-0" />,
+};
 
 export const AiControlPanel: React.FC<AiControlPanelProps> = ({
   t,
   mode,
-  precision,
   targetBars,
   density,
   temperature,
@@ -80,14 +80,12 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
   grooveStyleIdx,
   grooveFillBar,
   isGenerating,
-  cachedModels,
-  cachedBytesTotal,
-  webGpuAvailable,
   downloadProgress,
   telemetry,
   errorMsg,
+  mixer,
+  pianoVoicePref,
   onChangeMode,
-  onChangePrecision,
   onChangeTargetBars,
   onChangeDensity,
   onChangeTemperature,
@@ -97,174 +95,94 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
   onChangeGrooveFillBar,
   onGenerate,
   onCancel,
-  onPreload,
-  onClearCache,
   onAutoDetectChords,
+  onChangeMixer,
+  onChangePianoVoice,
+  onClearPiano,
+  onClearDrums,
 }) => {
-  const harmoniaKey = precision === 'fp16' ? 'harmonia-fp16' : 'harmonia-int8';
-  const grooveKey = 'groove-int8';
-  const bundleCached = cachedModels.includes(harmoniaKey) && cachedModels.includes(grooveKey);
-  const cacheMb = (cachedBytesTotal / (1024 * 1024)).toFixed(1);
+  const [advancedOpen, setAdvancedOpen] = useState(false);
 
-  const loadSourceLabel =
-    telemetry?.loadSource === 'cache_hit'
-      ? t.loadModeWarm
-      : telemetry?.loadSource === 'cdn_cold'
-        ? t.loadModeCold
-        : telemetry?.loadSource === 'memory_session'
-          ? t.loadModeMemory
-          : null;
+  const isDrumMode = mode === 'add_groove';
+  const fillEnabled = grooveFillBar >= 0;
+
+  // Integrated progress percentage for primary CTA during download or bar streaming
+  const activeProgressPct = (() => {
+    if (downloadProgress && downloadProgress.phase !== 'ready') {
+      return Math.max(8, downloadProgress.percent);
+    }
+    if (isGenerating) {
+      const denom = mode === 'infill' ? Math.max(1, infillEndBar - infillStartBar + 1) : Math.max(1, targetBars);
+      const done = telemetry?.barsDone ?? 0;
+      return Math.min(95, Math.max(14, Math.round((done / denom) * 100)));
+    }
+    return 0;
+  })();
 
   return (
-    <aside className="flex max-h-[45vh] w-full shrink-0 flex-col gap-2.5 overflow-y-auto border-b border-slate-800 bg-[#111622] p-3 text-xs lg:max-h-none lg:w-[300px] lg:border-r lg:border-b-0">
-      {/* Model Precision & Browser Cache API */}
-      <div className="rounded-lg border border-slate-800 bg-[#161d2d] p-2.5">
-        <div className="mb-2 flex items-center justify-between gap-1">
-          <div className="flex items-center gap-1.5 font-semibold text-slate-200">
-            <Cpu className="h-3.5 w-3.5 text-sky-400" />
-            <span>{t.runtimeTitle}</span>
+    <aside className="card-3d flex max-h-[48vh] w-full shrink-0 flex-col justify-between gap-3.5 overflow-y-auto p-4 text-xs lg:max-h-none lg:w-[320px]">
+      <div className="flex flex-col gap-3.5">
+        {/* STEP 1: Choose Action (2x2 Tactile 3D Grid — Zero Sparkles) */}
+        <section>
+          <div className="mb-2 text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            {t.step1Title}
           </div>
-          <span
-            className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
-              bundleCached ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-700/60 text-slate-300'
-            }`}
-          >
-            {bundleCached ? t.cachedBadge : t.cdnBadge}
-          </span>
-        </div>
-
-        <div className="grid grid-cols-2 gap-1.5">
-          <button
-            type="button"
-            disabled={isGenerating}
-            onClick={() => onChangePrecision('int8')}
-            className={`rounded border px-2 py-1.5 text-left transition ${
-              precision === 'int8'
-                ? 'border-sky-500 bg-sky-500/15 text-sky-100'
-                : 'border-slate-700 bg-[#111622] text-slate-400 hover:border-slate-600'
-            }`}
-          >
-            <div className="font-semibold">{t.int8Title}</div>
-            <div className="text-[10px] text-slate-400">{t.int8Sub}</div>
-          </button>
-
-          <button
-            type="button"
-            disabled={isGenerating}
-            onClick={() => onChangePrecision('fp16')}
-            className={`rounded border px-2 py-1.5 text-left transition ${
-              precision === 'fp16'
-                ? 'border-indigo-500 bg-indigo-500/15 text-indigo-100'
-                : 'border-slate-700 bg-[#111622] text-slate-400 hover:border-slate-600'
-            }`}
-          >
-            <div className="font-semibold">{t.fp16Title}</div>
-            <div className="text-[10px] text-slate-400">
-              {webGpuAvailable ? t.fp16WebGpu : t.fp16Wasm}
-            </div>
-          </button>
-        </div>
-
-        <div className="mt-2 flex items-center justify-between rounded bg-[#0d121d] px-2 py-1 text-[10px] text-slate-300">
-          <span className="flex items-center gap-1 text-slate-400">
-            <Database className="h-3 w-3 text-emerald-400" />
-            <span>{t.cacheUsedLabel}:</span>
-          </span>
-          <span className="font-mono-num font-semibold text-emerald-300" data-testid="cache-mb">
-            {cacheMb} MB
-          </span>
-        </div>
-
-        <div className="mt-2 flex items-center gap-1.5">
-          <button
-            type="button"
-            disabled={isGenerating || bundleCached}
-            onClick={onPreload}
-            className="flex flex-1 items-center justify-center gap-1 rounded border border-slate-700 bg-[#111622] px-2 py-1 text-[11px] text-slate-200 hover:border-sky-500 disabled:opacity-45"
-          >
-            <HardDriveDownload className="h-3.5 w-3.5 text-sky-400" />
-            <span>{bundleCached ? t.readyOffline : t.downloadAndCache}</span>
-          </button>
-          <button
-            type="button"
-            data-testid="clear-cache-btn"
-            disabled={isGenerating || cachedModels.length === 0}
-            onClick={onClearCache}
-            title={t.clearCacheTitle}
-            className="flex items-center justify-center rounded border border-slate-700 bg-[#111622] p-1 text-slate-400 hover:border-rose-500/60 hover:text-rose-300 disabled:opacity-40"
-          >
-            <Trash2 className="h-3.5 w-3.5" />
-          </button>
-        </div>
-
-        {downloadProgress && downloadProgress.phase !== 'ready' && (
-          <div className="mt-2 rounded bg-[#0d121d] p-2">
-            <div className="mb-1 flex items-center justify-between text-[10px]">
-              <span className="truncate font-medium text-sky-300">{downloadProgress.filename}</span>
-              <span className="font-mono-num text-slate-300">
-                {downloadProgress.percent}% · {(downloadProgress.loadedBytes / (1024 * 1024)).toFixed(1)} /{' '}
-                {(downloadProgress.totalBytes / (1024 * 1024)).toFixed(1)} MB
-              </span>
-            </div>
-            <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-              <div
-                className="h-full bg-gradient-to-r from-sky-500 to-indigo-400 transition-all"
-                style={{ width: `${downloadProgress.percent}%` }}
-              />
-            </div>
-            <div className="mt-1 text-[10px] text-slate-400">
-              {t.phases[downloadProgress.phase]}
-            </div>
+          <div className="grid grid-cols-2 gap-2">
+            {MODE_IDS.map((mId) => {
+              const active = mode === mId;
+              const activeTileClass =
+                mId === 'add_groove'
+                  ? 'tile-3d-coral'
+                  : mId === 'infill'
+                    ? 'tile-3d-amber'
+                    : 'tile-3d-indigo';
+              return (
+                <button
+                  key={mId}
+                  type="button"
+                  data-testid={`mode-${mId}`}
+                  title={t.modes[mId].tooltip}
+                  disabled={isGenerating}
+                  onClick={() => onChangeMode(mId)}
+                  className={`flex items-center gap-2 rounded-2xl px-3 py-2.5 text-left text-xs font-bold transition ${
+                    active ? activeTileClass : 'btn-3d-soft text-slate-600'
+                  }`}
+                >
+                  {MODE_ICONS[mId]}
+                  <span className="truncate">{t.modes[mId].label}</span>
+                </button>
+              );
+            })}
           </div>
-        )}
-      </div>
+          <p className="mt-2 rounded-xl bg-slate-100/75 px-3 py-2 text-[11px] leading-relaxed text-slate-600">
+            {t.modes[mode].desc}
+          </p>
+        </section>
 
-      {/* 4 AI Mode Selector */}
-      <div className="rounded-lg border border-slate-800 bg-[#161d2d] p-2.5">
-        <div className="mb-2 font-semibold text-slate-200">{t.aiModeHeader}</div>
-        <div className="grid grid-cols-2 gap-1.5">
-          {MODE_IDS.map((mId) => (
-            <button
-              key={mId}
-              type="button"
-              disabled={isGenerating}
-              onClick={() => onChangeMode(mId)}
-              className={`flex items-center gap-1.5 rounded border px-2 py-1.5 text-left text-[11px] font-medium transition ${
-                mode === mId
-                  ? mId === 'add_groove'
-                    ? 'border-pink-500 bg-pink-500/15 text-pink-200'
-                    : mId === 'infill'
-                      ? 'border-amber-500 bg-amber-500/15 text-amber-200'
-                      : 'border-sky-500 bg-sky-500/15 text-sky-100'
-                  : 'border-slate-700 bg-[#111622] text-slate-400 hover:border-slate-600'
-              }`}
-            >
-              {MODE_ICONS[mId]}
-              <span className="truncate">{t.modes[mId].label}</span>
-            </button>
-          ))}
-        </div>
-        <p className="mt-1.5 text-[11px] leading-snug text-slate-400">
-          {t.modes[mode].desc}
-        </p>
+        {/* STEP 2: Shape the Musical Feel */}
+        <section className="flex flex-col gap-3 border-t border-slate-200/75 pt-3">
+          <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            {t.step2Title}
+          </div>
 
-        {/* Mode-specific Parameters */}
-        <div className="mt-3 flex flex-col gap-2.5 border-t border-slate-800 pt-2.5">
-          {mode !== 'infill' && (
-            <div className="flex items-center justify-between">
-              <span className="text-slate-300">
+          {/* Target Length 3D Segmented Pill OR Infill Bar Picker */}
+          {mode !== 'infill' ? (
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-semibold text-slate-700">
                 {mode === 'continue' ? t.barsToAppend : t.targetLength}
               </span>
-              <div className="flex gap-1">
+              <div className="clay-inset flex rounded-xl p-1">
                 {[4, 8].map((n) => (
                   <button
                     key={n}
                     type="button"
                     onClick={() => onChangeTargetBars(n)}
-                    className={`rounded border px-2.5 py-0.5 font-mono-num text-[11px] ${
+                    className={`font-mono-num rounded-lg px-3 py-1 text-[11px] font-bold transition ${
                       targetBars === n
-                        ? 'border-sky-500 bg-sky-500/20 text-sky-200'
-                        : 'border-slate-700 bg-[#111622] text-slate-400'
+                        ? isDrumMode
+                          ? 'bg-white text-rose-600 shadow-sm'
+                          : 'bg-white text-indigo-700 shadow-sm'
+                        : 'text-slate-500 hover:text-slate-700'
                     }`}
                   >
                     {n} {t.barsUnit}
@@ -272,18 +190,16 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
                 ))}
               </div>
             </div>
-          )}
-
-          {mode === 'infill' && (
-            <div className="flex flex-col gap-1.5 rounded border border-amber-500/30 bg-amber-500/5 p-2">
-              <div className="flex items-center justify-between text-[11px] text-amber-200">
+          ) : (
+            <div className="rounded-2xl border border-amber-200/90 bg-amber-50/75 p-2.5">
+              <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold text-amber-800">
                 <span>{t.infillSpan}</span>
-                <span className="font-mono-num font-semibold">
-                  Bar {infillStartBar + 1} → Bar {infillEndBar + 1}
+                <span className="font-mono-num">
+                  Bar {infillStartBar + 1} → {infillEndBar + 1}
                 </span>
               </div>
-              <div className="grid grid-cols-2 gap-1.5">
-                <label className="flex flex-col gap-0.5 text-[10px] text-slate-400">
+              <div className="grid grid-cols-2 gap-2">
+                <label className="flex flex-col gap-0.5 text-[10px] font-semibold text-amber-700">
                   <span>{t.startBar}</span>
                   <select
                     value={infillStartBar}
@@ -291,7 +207,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
                       const s = Number(e.target.value);
                       onChangeInfillRange(s, Math.max(s, infillEndBar));
                     }}
-                    className="rounded border border-slate-700 bg-[#111622] px-1.5 py-1 text-xs text-slate-200"
+                    className="rounded-xl border border-amber-200 bg-white px-2 py-1 text-xs font-bold text-slate-700 focus:outline-none"
                   >
                     {Array.from({ length: totalBars }, (_, i) => (
                       <option key={i} value={i}>
@@ -300,7 +216,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
                     ))}
                   </select>
                 </label>
-                <label className="flex flex-col gap-0.5 text-[10px] text-slate-400">
+                <label className="flex flex-col gap-0.5 text-[10px] font-semibold text-amber-700">
                   <span>{t.endBar}</span>
                   <select
                     value={infillEndBar}
@@ -308,7 +224,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
                       const end = Number(e.target.value);
                       onChangeInfillRange(Math.min(infillStartBar, end), end);
                     }}
-                    className="rounded border border-slate-700 bg-[#111622] px-1.5 py-1 text-xs text-slate-200"
+                    className="rounded-xl border border-amber-200 bg-white px-2 py-1 text-xs font-bold text-slate-700 focus:outline-none"
                   >
                     {Array.from({ length: totalBars }, (_, i) => (
                       <option key={i} value={i} disabled={i < infillStartBar}>
@@ -321,198 +237,350 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
             </div>
           )}
 
-          {mode !== 'add_groove' ? (
-            <>
-              <div title={t.densityTooltip}>
-                <div className="mb-1 flex justify-between text-[11px]">
-                  <span className="flex items-center gap-1 text-slate-300">
-                    <span>{t.noteDensity}</span>
-                    <Info className="h-3 w-3 text-slate-500" />
-                  </span>
-                  <span className="font-mono-num text-sky-300">
-                    {density} · {t.densityLevels[density - 1]}
-                  </span>
+          {/* Mode-Specific Controls: Piano Density 4 Tactile Steps OR Drum Styles + Fill Toggle */}
+          {!isDrumMode ? (
+            <div title={t.densityTooltip}>
+              <div className="mb-1.5 flex items-center justify-between">
+                <span className="font-semibold text-slate-700">{t.noteDensity}</span>
+                <span className="rounded-full bg-indigo-50 px-2 py-0.5 text-[10px] font-bold text-indigo-600">
+                  {t.densityLevels[density - 1]}
+                </span>
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {t.densityLevels.map((lbl, idx) => {
+                  const lvl = idx + 1;
+                  const active = density === lvl;
+                  return (
+                    <button
+                      key={lbl}
+                      type="button"
+                      onClick={() => onChangeDensity(lvl)}
+                      className={`rounded-xl px-1 py-2 text-center text-[10px] font-bold transition ${
+                        active ? 'tile-3d-indigo' : 'btn-3d-soft text-slate-600'
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              <div>
+                <div className="mb-1.5 font-semibold text-slate-700">{t.grooveStyle}</div>
+                <div className="flex flex-wrap gap-1.5">
+                  {QUICK_GROOVE_STYLES.map((st) => {
+                    const active = grooveStyleIdx === st.idx;
+                    return (
+                      <button
+                        key={st.label}
+                        type="button"
+                        onClick={() => onChangeGrooveStyle(st.idx)}
+                        className={`rounded-xl px-2.5 py-1.5 text-[11px] font-bold transition ${
+                          active ? 'tile-3d-coral' : 'btn-3d-soft text-slate-600'
+                        }`}
+                      >
+                        {st.label}
+                      </button>
+                    );
+                  })}
                 </div>
-                <input
-                  type="range"
-                  min={1}
-                  max={4}
-                  step={1}
-                  value={density}
-                  onChange={(e) => onChangeDensity(Number(e.target.value))}
-                  className="w-full accent-sky-500"
-                />
               </div>
 
-              {(mode === 'chords_to_piano' || mode === 'infill') && (
-                <div title={t.chordGuidanceTooltip}>
-                  <div className="mb-1 flex justify-between text-[11px]">
-                    <span className="flex items-center gap-1 text-slate-300">
+              <div
+                title={t.grooveFillTooltip}
+                className="clay-inset flex items-center justify-between rounded-xl px-3 py-2"
+              >
+                <span className="font-semibold text-slate-700">{t.grooveFillToggle}</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={fillEnabled}
+                  onClick={() => onChangeGrooveFillBar(fillEnabled ? -1 : Math.max(0, targetBars - 1))}
+                  className={`relative h-6 w-11 rounded-full transition ${
+                    fillEnabled
+                      ? 'bg-gradient-to-r from-[#F46B6B] to-[#FB923C] shadow-inner'
+                      : 'bg-slate-300'
+                  }`}
+                >
+                  <span
+                    className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full bg-white shadow-md transition-transform ${
+                      fillEnabled ? 'translate-x-5' : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Progressive Disclosure Accordion: Advanced Settings (Collapsed by Default) */}
+          <div className="rounded-2xl border border-slate-200/80 bg-white/70">
+            <button
+              type="button"
+              data-testid="advanced-accordion-btn"
+              onClick={() => setAdvancedOpen((o) => !o)}
+              className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-bold text-slate-600 hover:text-indigo-700"
+            >
+              <span className="flex items-center gap-1.5">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-slate-400" />
+                <span>{t.advancedSettings}</span>
+              </span>
+              <ChevronDown
+                className={`h-3.5 w-3.5 text-slate-400 transition ${advancedOpen ? 'rotate-180' : ''}`}
+              />
+            </button>
+
+            {advancedOpen && (
+              <div className="flex flex-col gap-2.5 border-t border-slate-200/70 px-3 py-2.5">
+                {(mode === 'chords_to_piano' || mode === 'infill') && (
+                  <div>
+                    <div className="mb-1 flex justify-between text-[11px] font-semibold text-slate-700">
                       <span>{t.chordGuidance}</span>
-                      <Info className="h-3 w-3 text-slate-500" />
-                    </span>
-                    <span className="font-mono-num text-sky-300">{chordGuidanceLambda.toFixed(1)}</span>
+                      <span className="font-mono-num text-indigo-600">{chordGuidanceLambda.toFixed(1)}</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={3}
+                      step={0.2}
+                      value={chordGuidanceLambda}
+                      onChange={(e) => onChangeChordGuidance(Number(e.target.value))}
+                      className="slider-clay w-full"
+                    />
+                    <p className="mt-1 text-[10px] text-slate-500">{t.chordGuidanceHint}</p>
+                  </div>
+                )}
+
+                <div>
+                  <div className="mb-1 flex justify-between text-[11px] font-semibold text-slate-700">
+                    <span>{t.temperature}</span>
+                    <span className="font-mono-num text-indigo-600">{temperature.toFixed(2)}</span>
                   </div>
                   <input
                     type="range"
-                    min={0}
-                    max={3}
-                    step={0.2}
-                    value={chordGuidanceLambda}
-                    onChange={(e) => onChangeChordGuidance(Number(e.target.value))}
-                    className="w-full accent-sky-500"
+                    min={0.5}
+                    max={1.1}
+                    step={0.05}
+                    value={temperature}
+                    onChange={(e) => onChangeTemperature(Number(e.target.value))}
+                    className={`slider-clay w-full ${isDrumMode ? 'slider-clay-coral' : ''}`}
                   />
+                  <p className="mt-1 text-[10px] text-slate-500">{t.temperatureHint}</p>
                 </div>
-              )}
-            </>
-          ) : (
-            <>
-              <label className="flex flex-col gap-1 text-[11px]">
-                <span className="text-slate-300">{t.grooveStyle}</span>
-                <select
-                  value={grooveStyleIdx}
-                  onChange={(e) => onChangeGrooveStyle(Number(e.target.value))}
-                  className="rounded border border-slate-700 bg-[#111622] px-2 py-1 text-xs capitalize text-slate-100"
-                >
-                  {GROOVE_STYLES.map((st, idx) => (
-                    <option key={st} value={idx}>
-                      {st}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              <label className="flex flex-col gap-1 text-[11px]" title={t.grooveFillTooltip}>
-                <span className="flex items-center gap-1 text-slate-300">
-                  <span>{t.grooveFillBar}</span>
-                  <Info className="h-3 w-3 text-slate-500" />
-                </span>
-                <select
-                  value={grooveFillBar}
-                  onChange={(e) => onChangeGrooveFillBar(Number(e.target.value))}
-                  className="rounded border border-slate-700 bg-[#111622] px-2 py-1 text-xs text-slate-100"
-                >
-                  <option value={-1}>{t.noFillBar}</option>
-                  {Array.from({ length: targetBars }, (_, i) => (
-                    <option key={i} value={i}>
-                      Bar {i + 1} {i === targetBars - 1 ? t.finalFillSuffix : ''}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </>
-          )}
-
-          <div title={t.temperatureTooltip}>
-            <div className="mb-1 flex justify-between text-[11px]">
-              <span className="flex items-center gap-1 text-slate-300">
-                <span>{t.temperature}</span>
-                <Info className="h-3 w-3 text-slate-500" />
-              </span>
-              <span className="font-mono-num text-sky-300">{temperature.toFixed(2)}</span>
-            </div>
-            <input
-              type="range"
-              min={0.5}
-              max={1.1}
-              step={0.05}
-              value={temperature}
-              onChange={(e) => onChangeTemperature(Number(e.target.value))}
-              className="w-full accent-sky-500"
-            />
+              </div>
+            )}
           </div>
-        </div>
+        </section>
 
-        {/* Action Buttons */}
-        <div className="mt-3 flex flex-col gap-2">
+        {/* STEP 3: Full-Width 3D Primary CTA + Integrated Progress + Secondary Action */}
+        <section className="flex flex-col gap-2">
           {!isGenerating ? (
             <button
               type="button"
               data-testid="generate-btn"
               onClick={onGenerate}
-              className={`flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-bold text-slate-950 shadow-md transition ${
-                mode === 'add_groove'
-                  ? 'bg-gradient-to-r from-pink-400 to-rose-400 hover:from-pink-300 hover:to-rose-300'
-                  : mode === 'infill'
-                    ? 'bg-gradient-to-r from-amber-400 to-orange-400 hover:from-amber-300 hover:to-orange-300'
-                    : 'bg-gradient-to-r from-sky-400 to-indigo-400 hover:from-sky-300 hover:to-indigo-300'
+              className={`flex w-full items-center justify-center gap-2 rounded-2xl py-3 text-sm font-extrabold tracking-tight ${
+                isDrumMode ? 'btn-3d-drum' : 'btn-3d-piano'
               }`}
             >
-              <Wand2 className="h-4 w-4" />
-              <span>
-                {t.generateBtn} {t.modes[mode].label}
-              </span>
+              {isDrumMode ? <Disc3 className="h-4 w-4" /> : MODE_ICONS[mode]}
+              <span>{t.modes[mode].cta}</span>
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={onCancel}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-rose-500 py-2.5 text-xs font-bold text-white shadow-md hover:bg-rose-400"
-            >
-              <Square className="h-3.5 w-3.5" />
-              <span>{t.cancelBtn}</span>
-            </button>
+            <div className="flex flex-col gap-1.5">
+              <div className="relative overflow-hidden rounded-2xl border border-indigo-200 bg-white/90 p-2.5 shadow-sm">
+                <div className="mb-1.5 flex items-center justify-between text-[11px] font-bold text-slate-700">
+                  <span className="truncate">
+                    {downloadProgress && downloadProgress.phase !== 'ready'
+                      ? t.phases[downloadProgress.phase]
+                      : t.statusProcessing}
+                  </span>
+                  <span className="font-mono-num text-indigo-600">{activeProgressPct}%</span>
+                </div>
+                <div className="h-2 w-full overflow-hidden rounded-full bg-slate-100 shadow-inner">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      isDrumMode
+                        ? 'bg-gradient-to-r from-[#F46B6B] to-[#FB923C]'
+                        : 'bg-gradient-to-r from-[#5B5CE6] to-[#38BDF8]'
+                    }`}
+                    style={{ width: `${activeProgressPct}%` }}
+                  />
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onCancel}
+                className="btn-3d-soft flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-xs font-bold text-rose-600 hover:border-rose-300"
+              >
+                <Square className="h-3 w-3 fill-current" />
+                <span>{t.cancelBtn}</span>
+              </button>
+            </div>
           )}
 
           <button
             type="button"
             disabled={isGenerating}
             onClick={onAutoDetectChords}
-            className="flex w-full items-center justify-center gap-1.5 rounded border border-slate-700 bg-[#111622] py-1.5 text-[11px] text-slate-300 hover:border-amber-500/60 hover:text-amber-200 disabled:opacity-40"
+            className="btn-3d-soft flex w-full items-center justify-center gap-1.5 rounded-xl py-2 text-[11px] font-bold text-slate-600 hover:text-indigo-700 disabled:opacity-45"
           >
-            <Sparkles className="h-3.5 w-3.5 text-amber-400" />
+            <AudioLines className="h-3.5 w-3.5 text-indigo-500" />
             <span>{t.autoDetectChords}</span>
           </button>
-        </div>
 
-        {errorMsg && (
-          <div className="mt-2 rounded border border-rose-500/40 bg-rose-950/40 p-2 text-[11px] text-rose-200">
-            {errorMsg}
-          </div>
-        )}
+          {errorMsg && (
+            <div className="rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2 text-[11px] font-medium text-rose-700">
+              {errorMsg}
+            </div>
+          )}
+        </section>
       </div>
 
-      {/* Live Inference Telemetry */}
-      <div className="rounded-lg border border-slate-800 bg-[#161d2d] p-2.5">
-        <div className="mb-1.5 flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-300">
-          <span>{t.telemetryTitle}</span>
-          <span className="font-mono-num text-[10px] text-slate-400">
-            {telemetry?.backend ?? (precision === 'fp16' ? 'fp16-ready' : 'int8-ready')}
+      {/* STEP 4: Integrated Instrument Mixer Card (Balances Sidebar Height Cleanly) */}
+      <section className="rounded-2xl border border-slate-200/80 bg-white/80 p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.95)]">
+        <div className="mb-2.5 flex items-center justify-between">
+          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+            {t.mixerTitle}
           </span>
         </div>
 
-        {loadSourceLabel && (
-          <div
-            data-testid="load-source-badge"
-            className={`mb-1.5 rounded px-2 py-0.5 text-center text-[10px] font-semibold ${
-              telemetry?.loadSource === 'cdn_cold'
-                ? 'bg-amber-500/15 text-amber-300'
-                : 'bg-emerald-500/15 text-emerald-300'
-            }`}
-          >
-            {loadSourceLabel} ({telemetry?.sessionLoadMs ?? 0} ms)
-          </div>
-        )}
+        {/* Piano Channel */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between gap-1.5">
+            <span className="flex items-center gap-1.5 text-xs font-bold text-indigo-700">
+              <span className="h-2 w-2 rounded-full bg-indigo-500" />
+              {t.pianoTrack}
+            </span>
 
-        <div className="grid grid-cols-2 gap-1.5 font-mono-num text-[11px]">
-          <div className="rounded bg-[#0d121d] px-2 py-1">
-            <div className="text-[10px] text-slate-500">{t.ttft}</div>
-            <div className="font-semibold text-sky-300">{telemetry ? `${telemetry.ttftMs} ms` : '—'}</div>
+            {/* Grand Piano / Warm Synth Voice Toggle */}
+            <div className="clay-inset flex rounded-lg p-0.5 text-[10px] font-bold">
+              <button
+                type="button"
+                onClick={() => onChangePianoVoice('grand')}
+                className={`rounded-md px-1.5 py-0.5 transition ${
+                  pianoVoicePref === 'grand' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500'
+                }`}
+              >
+                {t.voiceGrand}
+              </button>
+              <button
+                type="button"
+                onClick={() => onChangePianoVoice('synth')}
+                className={`rounded-md px-1.5 py-0.5 transition ${
+                  pianoVoicePref === 'synth' ? 'bg-white text-indigo-700 shadow-xs' : 'text-slate-500'
+                }`}
+              >
+                {t.voiceSynth}
+              </button>
+            </div>
           </div>
-          <div className="rounded bg-[#0d121d] px-2 py-1">
-            <div className="text-[10px] text-slate-500">{t.speed}</div>
-            <div className="font-semibold text-emerald-300">{telemetry ? `${telemetry.tokPerSec} tok/s` : '—'}</div>
-          </div>
-          <div className="rounded bg-[#0d121d] px-2 py-1">
-            <div className="text-[10px] text-slate-500">{t.tokens}</div>
-            <div className="font-semibold text-slate-200">{telemetry ? telemetry.tokensGenerated : '—'}</div>
-          </div>
-          <div className="rounded bg-[#0d121d] px-2 py-1">
-            <div className="text-[10px] text-slate-500">{t.barsDone}</div>
-            <div className="font-semibold text-amber-300">{telemetry ? telemetry.barsDone : '—'}</div>
+
+          <div className="flex items-center gap-1.5">
+            {mixer.pianoMuted ? (
+              <VolumeX className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5 shrink-0 text-indigo-500" />
+            )}
+            <input
+              type="range"
+              aria-label="Piano Volume"
+              min={-24}
+              max={6}
+              step={1}
+              value={mixer.pianoVolumeDb}
+              onChange={(e) => onChangeMixer({ ...mixer, pianoVolumeDb: Number(e.target.value) })}
+              className="slider-clay flex-1"
+            />
+            <button
+              type="button"
+              onClick={() => onChangeMixer({ ...mixer, pianoMuted: !mixer.pianoMuted })}
+              className={`h-6 w-6 rounded-lg text-[10px] font-extrabold transition ${
+                mixer.pianoMuted ? 'tile-3d-coral' : 'btn-3d-soft text-slate-500'
+              }`}
+            >
+              M
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeMixer({ ...mixer, pianoSolo: !mixer.pianoSolo })}
+              className={`h-6 w-6 rounded-lg text-[10px] font-extrabold transition ${
+                mixer.pianoSolo ? 'tile-3d-amber' : 'btn-3d-soft text-slate-500'
+              }`}
+            >
+              S
+            </button>
+            <button
+              type="button"
+              onClick={onClearPiano}
+              title={t.clearPianoTitle}
+              className="btn-3d-soft flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 hover:text-rose-600"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
           </div>
         </div>
-      </div>
+
+        <div className="my-2.5 h-px bg-slate-200/75" />
+
+        {/* Drum Channel */}
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between">
+            <span className="flex items-center gap-1.5 text-xs font-bold text-rose-600">
+              <span className="h-2 w-2 rounded-full bg-[#F46B6B]" />
+              {t.drumsTrack}
+            </span>
+            <span className="font-mono-num text-[10px] font-semibold text-slate-400">
+              {mixer.drumsVolumeDb > 0 ? `+${mixer.drumsVolumeDb}` : mixer.drumsVolumeDb} dB
+            </span>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {mixer.drumsMuted ? (
+              <VolumeX className="h-3.5 w-3.5 shrink-0 text-slate-400" />
+            ) : (
+              <Volume2 className="h-3.5 w-3.5 shrink-0 text-[#F46B6B]" />
+            )}
+            <input
+              type="range"
+              aria-label="Drums Volume"
+              min={-24}
+              max={6}
+              step={1}
+              value={mixer.drumsVolumeDb}
+              onChange={(e) => onChangeMixer({ ...mixer, drumsVolumeDb: Number(e.target.value) })}
+              className="slider-clay slider-clay-coral flex-1"
+            />
+            <button
+              type="button"
+              onClick={() => onChangeMixer({ ...mixer, drumsMuted: !mixer.drumsMuted })}
+              className={`h-6 w-6 rounded-lg text-[10px] font-extrabold transition ${
+                mixer.drumsMuted ? 'tile-3d-coral' : 'btn-3d-soft text-slate-500'
+              }`}
+            >
+              M
+            </button>
+            <button
+              type="button"
+              onClick={() => onChangeMixer({ ...mixer, drumsSolo: !mixer.drumsSolo })}
+              className={`h-6 w-6 rounded-lg text-[10px] font-extrabold transition ${
+                mixer.drumsSolo ? 'tile-3d-amber' : 'btn-3d-soft text-slate-500'
+              }`}
+            >
+              S
+            </button>
+            <button
+              type="button"
+              onClick={onClearDrums}
+              title={t.clearDrumsTitle}
+              className="btn-3d-soft flex h-6 w-6 items-center justify-center rounded-lg text-slate-400 hover:text-rose-600"
+            >
+              <Trash2 className="h-3 w-3" />
+            </button>
+          </div>
+        </div>
+      </section>
     </aside>
   );
 };

@@ -3,6 +3,7 @@ import { groovePositionsPerBar, harmoniaPositionsPerBar } from '../data/presets'
 import { DrumPiece, MixerState, PianoPiece } from '../types/music';
 
 export type PianoSourceKind = 'loading' | 'Salamander Grand' | 'Warm Synth';
+export type PianoVoicePreference = 'grand' | 'synth';
 
 const SALAMANDER_BASE = 'https://tonejs.github.io/audio/salamander/';
 const SALAMANDER_URLS: Record<string, string> = {
@@ -220,7 +221,26 @@ export class StudioAudioEngine {
   private initStarted = false;
   private loopTotalSec = 8.0;
   public pianoSource: PianoSourceKind = 'Warm Synth';
+  public pianoVoicePref: PianoVoicePreference = 'grand';
   public onPianoSourceChange?: (src: PianoSourceKind) => void;
+
+  setPianoVoicePreference(pref: PianoVoicePreference): void {
+    this.pianoVoicePref = pref;
+    if (pref === 'synth') {
+      this.pianoSource = 'Warm Synth';
+      this.onPianoSourceChange?.('Warm Synth');
+    } else if (this.salamander) {
+      this.pianoSource = 'Salamander Grand';
+      this.onPianoSourceChange?.('Salamander Grand');
+    } else if (this.initStarted) {
+      void this.loadSalamanderPiano();
+    }
+  }
+
+  private getActivePianoInstrument(): Tone.Sampler | Tone.PolySynth {
+    if (this.pianoVoicePref === 'synth') return this.warmPiano;
+    return this.salamander ?? this.warmPiano;
+  }
 
   constructor() {
     this.pianoGain = new Tone.Volume(-2).toDestination();
@@ -318,7 +338,7 @@ export class StudioAudioEngine {
         const velNorm = Math.max(0.08, Math.min(1, note.velocity / 127));
         const noteName = midiToNoteName(note.pitch);
         const evId = transport.schedule((time) => {
-          const inst = this.salamander ?? this.warmPiano;
+          const inst = this.getActivePianoInstrument();
           inst.triggerAttackRelease(noteName, durSec, time, velNorm);
         }, onsetSec);
         this.scheduledEventIds.push(evId);
@@ -386,8 +406,33 @@ export class StudioAudioEngine {
 
   async previewPianoNote(pitch: number, velocity = 92): Promise<void> {
     await this.ensureStarted();
-    const inst = this.salamander ?? this.warmPiano;
+    const inst = this.getActivePianoInstrument();
     inst.triggerAttackRelease(midiToNoteName(pitch), 0.35, undefined, Math.max(0.1, velocity / 127));
+  }
+
+  async previewChord(rootPc: number, quality: string, velocity = 82): Promise<void> {
+    await this.ensureStarted();
+    const intervals =
+      quality === 'min'
+        ? [0, 3, 7]
+        : quality === '7'
+          ? [0, 4, 7, 10]
+          : quality === 'maj7'
+            ? [0, 4, 7, 11]
+            : quality === 'min7'
+              ? [0, 3, 7, 10]
+              : quality === 'dim'
+                ? [0, 3, 6]
+                : quality === 'sus4'
+                  ? [0, 5, 7]
+                  : [0, 4, 7];
+    const pitches = [48 + (rootPc % 12), ...intervals.map((iv) => 60 + (rootPc % 12) + iv)];
+    const inst = this.getActivePianoInstrument();
+    const now = Tone.now();
+    const velNorm = Math.max(0.12, Math.min(0.95, velocity / 127));
+    pitches.forEach((p, idx) => {
+      inst.triggerAttackRelease(midiToNoteName(p), 0.65, now + idx * 0.018, velNorm);
+    });
   }
 
   async previewDrumHit(gmPitch: number, velocity = 100): Promise<void> {

@@ -1,42 +1,35 @@
 import React, { useEffect, useRef } from 'react';
-import { Trash2, Volume2, VolumeX } from 'lucide-react';
 import { DRUM_LANES, groovePositionsPerBar } from '../data/presets';
 import { TranslationDict } from '../i18n/translations';
-import { DrumHit, DrumPiece, MixerState } from '../types/music';
+import { DrumHit, DrumPiece } from '../types/music';
+import { STUDIO_GUTTER_W } from './PianoRollCanvas';
 
 interface DrumGridCanvasProps {
   t: TranslationDict;
   drums: DrumPiece;
   pxPerBar: number;
-  mixer: MixerState;
   getTransportSeconds: () => number;
   barDurationSec: number;
   isPlaying: boolean;
   scrollLeft: number;
   onScrollLeftChange: (left: number) => void;
   onChangeDrums: (drums: DrumPiece) => void;
-  onChangeMixer: (mixer: MixerState) => void;
   onPreviewDrum: (gmPitch: number, velocity?: number) => void;
-  onClearPiano: () => void;
 }
 
-const LANE_H = 18;
-const GUTTER_W = 58;
+const LANE_H = 22;
 
 export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
   t,
   drums,
   pxPerBar,
-  mixer,
   getTransportSeconds,
   barDurationSec,
   isPlaying,
   scrollLeft,
   onScrollLeftChange,
   onChangeDrums,
-  onChangeMixer,
   onPreviewDrum,
-  onClearPiano,
 }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
   const playheadRef = useRef<HTMLDivElement>(null);
@@ -99,172 +92,72 @@ export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
     onChangeDrums({ ...drums, bars: nextBars });
   };
 
-  const clearDrums = () => {
-    onChangeDrums({
-      ...drums,
-      bars: drums.bars.map((b) => ({ ...b, hits: [] })),
-    });
-  };
-
   return (
-    <section className="flex flex-col border-t border-slate-800 bg-[#0e131e]">
-      {/* Compact Studio Mixer Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 bg-[#131926] px-3 py-1.5 text-[11px]">
-        <div className="flex flex-wrap items-center gap-4">
-          {/* Piano Channel */}
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-sky-300">{t.pianoTrack}</span>
-            <button
-              type="button"
-              onClick={() => onChangeMixer({ ...mixer, pianoMuted: !mixer.pianoMuted })}
-              className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                mixer.pianoMuted
-                  ? 'border-rose-500/70 bg-rose-500/20 text-rose-300'
-                  : 'border-slate-700 bg-[#192132] text-slate-300'
-              }`}
-            >
-              M
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeMixer({ ...mixer, pianoSolo: !mixer.pianoSolo })}
-              className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                mixer.pianoSolo
-                  ? 'border-amber-500/70 bg-amber-500/20 text-amber-300'
-                  : 'border-slate-700 bg-[#192132] text-slate-300'
-              }`}
-            >
-              S
-            </button>
-            {mixer.pianoMuted ? <VolumeX className="h-3.5 w-3.5 text-slate-500" /> : <Volume2 className="h-3.5 w-3.5 text-sky-400" />}
-            <input
-              type="range"
-              aria-label="Piano Volume"
-              min={-24}
-              max={6}
-              step={1}
-              value={mixer.pianoVolumeDb}
-              onChange={(e) => onChangeMixer({ ...mixer, pianoVolumeDb: Number(e.target.value) })}
-              className="w-20 accent-sky-400"
-            />
-            <button
-              type="button"
-              onClick={onClearPiano}
-              title={t.clearPianoTitle}
-              className="rounded border border-slate-700 bg-[#192132] p-1 text-slate-400 hover:border-rose-500/60 hover:text-rose-300"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          </div>
-
-          <div className="h-4 w-px bg-slate-700" />
-
-          {/* Drums Channel */}
-          <div className="flex items-center gap-2">
-            <span className="font-semibold text-pink-300">{t.drumsTrack}</span>
-            <button
-              type="button"
-              onClick={() => onChangeMixer({ ...mixer, drumsMuted: !mixer.drumsMuted })}
-              className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                mixer.drumsMuted
-                  ? 'border-rose-500/70 bg-rose-500/20 text-rose-300'
-                  : 'border-slate-700 bg-[#192132] text-slate-300'
-              }`}
-            >
-              M
-            </button>
-            <button
-              type="button"
-              onClick={() => onChangeMixer({ ...mixer, drumsSolo: !mixer.drumsSolo })}
-              className={`rounded border px-1.5 py-0.5 text-[10px] font-bold ${
-                mixer.drumsSolo
-                  ? 'border-amber-500/70 bg-amber-500/20 text-amber-300'
-                  : 'border-slate-700 bg-[#192132] text-slate-300'
-              }`}
-            >
-              S
-            </button>
-            {mixer.drumsMuted ? <VolumeX className="h-3.5 w-3.5 text-slate-500" /> : <Volume2 className="h-3.5 w-3.5 text-pink-400" />}
-            <input
-              type="range"
-              aria-label="Drums Volume"
-              min={-24}
-              max={6}
-              step={1}
-              value={mixer.drumsVolumeDb}
-              onChange={(e) => onChangeMixer({ ...mixer, drumsVolumeDb: Number(e.target.value) })}
-              className="w-20 accent-pink-400"
-            />
-            <button
-              type="button"
-              onClick={clearDrums}
-              title={t.clearDrumsTitle}
-              className="rounded border border-slate-700 bg-[#192132] p-1 text-slate-400 hover:border-rose-500/60 hover:text-rose-300"
-            >
-              <Trash2 className="h-3 w-3" />
-            </button>
-          </div>
-        </div>
-
-        <span className="hidden text-[10px] text-slate-400 xl:inline">
-          {t.canvasHint}
-        </span>
-      </div>
-
-      {/* Synchronized Horizontal Drum Grid */}
+    <section className="card-3d flex shrink-0 flex-col overflow-hidden">
+      {/* Synchronized Horizontal 3D Step-Sequencer Drum Grid */}
       <div
         ref={scrollRef}
         onScroll={(e) => onScrollLeftChange(e.currentTarget.scrollLeft)}
-        className="relative max-h-[210px] overflow-x-auto overflow-y-auto"
+        className="relative max-h-[234px] overflow-x-auto overflow-y-auto bg-[#FAFBFD]"
       >
-        <div style={{ width: GUTTER_W + totalW }} className="relative">
-          {/* Drum Bar Header (FILL flag indicator) */}
-          <div className="sticky top-0 z-10 flex border-b border-slate-800 bg-[#111622]">
+        <div style={{ width: STUDIO_GUTTER_W + totalW }} className="relative">
+          {/* Sticky Drum Bar Header with Crisp 3D FILL Badges */}
+          <div className="sticky top-0 z-20 flex border-b border-slate-200/90 bg-white/95 backdrop-blur-md">
             <div
-              style={{ width: GUTTER_W }}
-              className="sticky left-0 z-20 shrink-0 border-r border-slate-800 bg-[#111622] px-1.5 py-0.5 text-[10px] font-semibold text-pink-300"
+              style={{ width: STUDIO_GUTTER_W }}
+              className="sticky left-0 z-30 flex shrink-0 items-center justify-center gap-1 border-r border-slate-200/90 bg-white/95 px-1.5 py-1.5 text-[9px] font-extrabold tracking-wider text-rose-500"
             >
-              GROOVE
+              <span className="h-2 w-2 rounded-full bg-[#F46B6B]" />
+              <span>DRUM</span>
             </div>
+
             <div className="flex" style={{ width: totalW }}>
               {drums.bars.map((bar, barIdx) => (
                 <div
                   key={barIdx}
                   style={{ width: pxPerBar }}
-                  className="flex items-center justify-between border-r border-slate-800 px-2 py-0.5 text-[10px]"
+                  className="flex items-center justify-between border-r border-slate-200/80 px-2.5 py-1 text-[10px]"
                 >
-                  <span className="font-mono-num text-slate-400">Bar {barIdx + 1}</span>
+                  <span className="font-mono-num font-bold text-slate-500">Bar {barIdx + 1}</span>
                   <button
                     type="button"
                     onClick={() => toggleFillBar(barIdx)}
-                    className={`rounded px-1.5 py-0 text-[9px] font-bold ${
+                    className={`rounded-full px-2.5 py-0.5 text-[9px] font-extrabold tracking-wide transition ${
                       bar.is_fill
-                        ? 'bg-pink-500/25 text-pink-300 border border-pink-500/50'
-                        : 'bg-slate-800/80 text-slate-500 hover:text-slate-300'
+                        ? 'btn-3d-drum'
+                        : 'btn-3d-soft text-slate-400 hover:text-slate-600'
                     }`}
                   >
-                    {bar.is_fill ? 'Bar_FILL' : t.normalBar}
+                    {bar.is_fill ? t.fillBadge : t.normalBar}
                   </button>
                 </div>
               ))}
             </div>
           </div>
 
-          {/* 9 Drum Class Lanes */}
+          {/* 9 Tactile GM Drum Step-Sequencer Lanes */}
           <div className="relative">
             {DRUM_LANES.map((lane) => (
-              <div key={lane.gmPitch} style={{ height: LANE_H }} className="flex border-b border-slate-800/70">
+              <div
+                key={lane.gmPitch}
+                style={{ height: LANE_H }}
+                className="flex border-b border-slate-200/65 last:border-b-0"
+              >
                 <button
                   type="button"
                   onClick={() => onPreviewDrum(lane.gmPitch, 105)}
-                  style={{ width: GUTTER_W }}
-                  className="sticky left-0 z-10 flex shrink-0 items-center justify-between border-r border-slate-800 bg-[#131926] px-1.5 text-[10px] font-medium text-slate-300 hover:bg-slate-800"
+                  style={{ width: STUDIO_GUTTER_W }}
+                  title={lane.label}
+                  className="sticky left-0 z-10 flex shrink-0 items-center justify-between border-r border-slate-200/90 bg-white/95 px-2 text-[10px] font-extrabold tracking-tight text-slate-600 transition hover:bg-rose-50/70 hover:text-rose-700"
                 >
-                  <span className="truncate">{lane.short}</span>
-                  <span className="h-1.5 w-1.5 rounded-full" style={{ backgroundColor: lane.color }} />
+                  <span className="font-mono-num truncate">{lane.short}</span>
+                  <span
+                    className="h-2 w-2 shrink-0 rounded-full shadow-xs"
+                    style={{ background: `linear-gradient(135deg, ${lane.color}, ${lane.colorEnd})` }}
+                  />
                 </button>
 
-                <div className="flex" style={{ width: totalW }}>
+                <div className="flex items-center" style={{ width: totalW }}>
                   {drums.bars.map((bar, barIdx) =>
                     Array.from({ length: stepsPerBar }, (_, stepIdx) => {
                       const targetPos = Math.round(stepIdx * stepWidthPos);
@@ -273,30 +166,32 @@ export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
                           h.gm_pitch === lane.gmPitch &&
                           Math.abs(h.pos - targetPos) < Math.max(2, stepWidthPos / 2),
                       );
-                      const isBeat = stepIdx % 4 === 0;
                       const isBarStart = stepIdx === 0;
+                      const isBeatGroupAlt = stepIdx % 8 >= 4;
+                      const velNorm = hit ? Math.max(0.35, Math.min(1, hit.velocity / 127)) : 0;
+
                       return (
                         <button
                           key={`${barIdx}-${stepIdx}`}
                           type="button"
+                          aria-label={`${lane.label} Bar ${barIdx + 1} Step ${stepIdx + 1}`}
                           onClick={() => toggleHit(barIdx, stepIdx, lane.gmPitch)}
-                          style={{ width: stepW, height: LANE_H - 1 }}
-                          className={`flex items-center justify-center border-r transition ${
-                            isBarStart
-                              ? 'border-slate-700'
-                              : isBeat
-                                ? 'border-slate-800'
-                                : 'border-slate-900/80'
-                          } ${stepIdx % 8 < 4 ? 'bg-[#0b101b]' : 'bg-[#0e1422]'} hover:bg-slate-800/70`}
+                          style={{ width: stepW, height: LANE_H }}
+                          className={`flex items-center justify-center p-[2.5px] transition ${
+                            isBarStart ? 'border-l border-slate-300/90 first:border-l-0' : ''
+                          } ${isBeatGroupAlt ? 'bg-slate-100/55' : 'bg-white/40'} hover:bg-indigo-50/60`}
                         >
-                          {hit && (
+                          {hit ? (
                             <span
-                              className="block h-3 w-[75%] rounded-sm shadow-sm"
+                              className="block h-[14px] w-full max-w-[14px] rounded-[5px] transition-transform hover:scale-110"
                               style={{
-                                backgroundColor: lane.color,
-                                opacity: 0.55 + 0.45 * (hit.velocity / 127),
+                                background: `linear-gradient(145deg, ${lane.color} 0%, ${lane.colorEnd} 100%)`,
+                                opacity: 0.58 + 0.42 * velNorm,
+                                boxShadow: `inset 0 1px 0 rgba(255,255,255,0.6), 0 2px 5px -1px ${lane.color}66, 0 1.5px 0 rgba(15,23,42,0.18)`,
                               }}
                             />
+                          ) : (
+                            <span className="block h-[13px] w-full max-w-[13px] rounded-[4px] bg-slate-200/60 shadow-[inset_0_1px_2px_rgba(15,23,42,0.07)] transition hover:bg-indigo-200/70" />
                           )}
                         </button>
                       );
@@ -306,11 +201,11 @@ export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
               </div>
             ))}
 
-            {/* 60 FPS Playhead */}
+            {/* 60 FPS Synchronized Sky-Cyan Playhead */}
             <div
               ref={playheadRef}
-              style={{ left: GUTTER_W }}
-              className="pointer-events-none absolute top-0 bottom-0 z-10 w-0.5 bg-rose-500/90"
+              style={{ left: STUDIO_GUTTER_W }}
+              className="pointer-events-none absolute top-0 bottom-0 z-10 w-[2.5px] bg-[#0EA5E9] shadow-[0_0_8px_rgba(14,165,233,0.6)]"
             />
           </div>
         </div>

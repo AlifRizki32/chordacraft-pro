@@ -221,8 +221,8 @@ async function main() {
 
       // 1G. UI UX Smoke: i18n toggle (ID <-> EN) & /credits route + Escape close
       await page.click('[data-testid="lang-toggle"]');
-      const toggledLangText = await page.textContent('[data-testid="lang-toggle"]');
-      assert.equal(toggledLangText?.trim(), 'EN');
+      const toggledLang = await page.getAttribute('[data-testid="lang-toggle"]', 'data-lang');
+      assert.equal(toggledLang, 'en');
       await page.click('[data-testid="credits-button"]');
       assert.equal(new URL(page.url()).pathname, '/credits');
       await page.waitForSelector('text=PDMX');
