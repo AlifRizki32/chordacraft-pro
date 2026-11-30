@@ -5,9 +5,11 @@ import {
   formatChordLabel,
   harmoniaPositionsPerBar,
 } from '../data/presets';
+import { TranslationDict } from '../i18n/translations';
 import { AiMode, ChordEvent, PianoNote, PianoPiece } from '../types/music';
 
 interface PianoRollCanvasProps {
+  t: TranslationDict;
   piano: PianoPiece;
   pxPerBar: number;
   aiMode: AiMode;
@@ -73,6 +75,7 @@ type DragState =
     };
 
 export const PianoRollCanvas: React.FC<PianoRollCanvasProps> = ({
+  t,
   piano,
   pxPerBar,
   aiMode,
@@ -117,12 +120,19 @@ export const PianoRollCanvas: React.FC<PianoRollCanvasProps> = ({
     }
   }, [scrollLeft]);
 
-  // Keyboard Delete / Backspace removes selected note
+  // Keyboard Delete / Backspace removes selected note; Escape clears selection & closes chord editor
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
+      if (e.key === 'Escape') {
+        if (chordEditorBar !== null || selected !== null) {
+          setChordEditorBar(null);
+          setSelected(null);
+        }
+        return;
+      }
       if ((e.key === 'Delete' || e.key === 'Backspace') && selected) {
-        const tag = (e.target as HTMLElement | null)?.tagName;
-        if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
         e.preventDefault();
         const nextBars = piano.bars.map((b, bIdx) =>
           bIdx === selected.barIdx
@@ -135,7 +145,7 @@ export const PianoRollCanvas: React.FC<PianoRollCanvasProps> = ({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [selected, piano.bars, onChangeBars]);
+  }, [selected, chordEditorBar, piano.bars, onChangeBars]);
 
   // 60 FPS Canvas Renderer (Grid + Notes + Infill highlight + Playhead)
   const drawCanvas = useCallback(() => {
@@ -467,7 +477,7 @@ export const PianoRollCanvas: React.FC<PianoRollCanvasProps> = ({
                             isInfill ? 'bg-amber-500 text-slate-950' : 'bg-slate-800 text-slate-400 hover:text-white'
                           }`}
                         >
-                          {isInfill ? 'INFILL' : 'Pick'}
+                          {isInfill ? 'INFILL' : t.pickInfill}
                         </button>
                       )}
                     </div>
@@ -556,7 +566,9 @@ export const PianoRollCanvas: React.FC<PianoRollCanvasProps> = ({
       {chordEditorBar !== null && activeChordObj && (
         <div className="absolute left-16 top-12 z-40 w-72 rounded-lg border border-slate-700 bg-[#161d2d] p-3 text-xs shadow-2xl">
           <div className="mb-2 flex items-center justify-between">
-            <span className="font-semibold text-amber-300">Edit Chord — Bar {chordEditorBar + 1}</span>
+            <span className="font-semibold text-amber-300">
+              {t.editChordTitle} {chordEditorBar + 1}
+            </span>
             <button
               type="button"
               onClick={() => setChordEditorBar(null)}
@@ -614,7 +626,7 @@ export const PianoRollCanvas: React.FC<PianoRollCanvasProps> = ({
             onClick={() => updateBarChord(chordEditorBar, { pos: 0, root: null, quality: null })}
             className="w-full rounded border border-slate-700 bg-[#111622] py-1 text-[11px] text-slate-400 hover:border-rose-500/60 hover:text-rose-300"
           >
-            Set No Chord (Chord_N)
+            {t.setNoChord}
           </button>
         </div>
       )}

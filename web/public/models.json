@@ -282,5 +282,22 @@
         ]
       }
     }
+  },
+  "ort_runtime": {
+    "version": "1.31.1",
+    "jsep_wasm": {
+      "filename": "ort-wasm-simd-threaded.jsep.wasm",
+      "size_bytes": 29520971,
+      "size_mb": 28.153,
+      "sha256": "5ab8361783822d02a57d1e97cf2514bceb451a628f2b29ae0d7b6e618201ff8f",
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/ort/ort-wasm-simd-threaded.jsep.wasm"
+    },
+    "wasm": {
+      "filename": "ort-wasm-simd-threaded.wasm",
+      "size_bytes": 14848852,
+      "size_mb": 14.161,
+      "sha256": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d",
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/ort/ort-wasm-simd-threaded.wasm"
+    }
   }
 }

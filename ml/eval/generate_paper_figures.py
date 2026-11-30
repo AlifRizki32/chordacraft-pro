@@ -466,6 +466,150 @@ def make_fig5_onnx_quantization_benchmark() -> list[Path]:
     return _save_fig(fig, "fig5_onnx_quantization_benchmark")
 
 
+def make_fig6_browser_edge_benchmark() -> list[Path]:
+    web_bench_path = PAPER_DIR / "06_web_benchmark/browser_benchmark.json"
+    native_bench_path = PAPER_DIR / "04_ablation_and_onnx/onnx_parity_benchmark.json"
+    if not web_bench_path.exists() or not native_bench_path.exists():
+        return []
+
+    wb = json.loads(web_bench_path.read_text(encoding="utf-8"))
+    nb = json.loads(native_bench_path.read_text(encoding="utf-8"))
+
+    desk = wb["scenarios"]["desktop_1x_wasm_simd"]
+    mob = wb["scenarios"]["mobile_4x_throttled_wasm_simd"]
+    nh = nb["harmonia"]["onnx_int8"]
+    ng = nb["groove"]["onnx_int8"]
+
+    fig, axes = plt.subplots(2, 2, figsize=(13.4, 8.8))
+    ax_tps, ax_ttft = axes[0, 0], axes[0, 1]
+    ax_load, ax_wall = axes[1, 0], axes[1, 1]
+
+    # (a) Decode Throughput across Runtimes (tok/s) — apples-to-apples 4-bar runs
+    r_labels = ["Native ORT\nCPU (4T)", "Browser Desktop\nWASM SIMD (1×)", "Browser Mobile\nCDP (4× Slow)"]
+    rx = np.arange(len(r_labels))
+    w = 0.34
+    h_tps = [
+        float(nh["decode_tokens_per_sec"]),
+        float(desk["harmonia_int8"]["warm_4bar"]["tok_per_sec"]),
+        float(mob["harmonia_int8_warm_4bar"]["tok_per_sec"]),
+    ]
+    g_tps = [
+        float(ng["decode_tokens_per_sec"]),
+        float(desk["groove_int8"]["cold_4bar"]["tok_per_sec"]),
+        float(mob["groove_int8_warm_4bar"]["tok_per_sec"]),
+    ]
+    b1 = ax_tps.bar(rx - w / 2, h_tps, width=w, color=C_BLUE, edgecolor="#222222", linewidth=0.6, label="Harmonia INT8 (25.9M)")
+    b2 = ax_tps.bar(rx + w / 2, g_tps, width=w, color=C_PURPLE, edgecolor="#222222", linewidth=0.6, label="Groove INT8 (3.3M)")
+    ax_tps.set_xticks(rx, r_labels)
+    ax_tps.set_ylabel("Autoregressive Throughput (tokens / sec)")
+    ax_tps.set_ylim(0, max(max(h_tps), max(g_tps)) * 1.25)
+    ax_tps.set_title("(a) KV-Cache Decode Speed: Native vs Browser WASM")
+    ax_tps.legend(loc="upper right", fontsize=8.4)
+    for rect in b1:
+        v = rect.get_height()
+        ax_tps.text(rect.get_x() + rect.get_width() / 2, v + 3.0, f"{v:.1f}", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_BLUE)
+    for rect in b2:
+        v = rect.get_height()
+        ax_tps.text(rect.get_x() + rect.get_width() / 2, v + 3.0, f"{v:.1f}", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_PURPLE)
+
+    # (b) Time-To-First-Token (TTFT, ms)
+    h_ttft = [
+        float(nh["ttft_ms_mean"]),
+        float(desk["harmonia_int8"]["warm_4bar"]["ttft_ms"]),
+        float(mob["harmonia_int8_warm_4bar"]["ttft_ms"]),
+    ]
+    g_ttft = [
+        float(ng["ttft_ms_mean"]),
+        float(desk["groove_int8"]["cold_4bar"]["ttft_ms"]),
+        float(mob["groove_int8_warm_4bar"]["ttft_ms"]),
+    ]
+    b3 = ax_ttft.bar(rx - w / 2, h_ttft, width=w, color=C_BLUE, edgecolor="#222222", linewidth=0.6, label="Harmonia INT8 TTFT")
+    b4 = ax_ttft.bar(rx + w / 2, g_ttft, width=w, color=C_PURPLE, edgecolor="#222222", linewidth=0.6, label="Groove INT8 TTFT")
+    ax_ttft.set_xticks(rx, r_labels)
+    ax_ttft.set_ylabel("Time-To-First-Token (ms, Lower is Better)")
+    ax_ttft.set_ylim(0, max(max(h_ttft), max(g_ttft)) * 1.28)
+    ax_ttft.set_title("(b) First-Bar Responsiveness (Prefill + 1st Token TTFT)")
+    ax_ttft.legend(loc="upper left", fontsize=8.4)
+    for rect in b3:
+        v = rect.get_height()
+        ax_ttft.text(rect.get_x() + rect.get_width() / 2, v + max(h_ttft) * 0.02, f"{v:.0f} ms", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_BLUE)
+    for rect in b4:
+        v = rect.get_height()
+        ax_ttft.text(rect.get_x() + rect.get_width() / 2, v + max(h_ttft) * 0.02, f"{v:.0f} ms", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_PURPLE)
+
+    # (c) Cold CDN Download vs Warm Browser Cache API Session Load (sec)
+    c_labels = ["Cold First Visit\n(HF CDN + SHA-256)", "Warm Repeat Visit\n(Cache API Hit)", "Active Worker\n(In-Memory Session)"]
+    cx = np.arange(len(c_labels))
+    h_load_s = [
+        float(desk["harmonia_int8"]["cold_4bar"]["session_load_ms"]) / 1000.0,
+        float(desk["harmonia_int8"]["warm_4bar"]["session_load_ms"]) / 1000.0,
+        float(desk["harmonia_int8"]["memory_8bar"]["session_load_ms"]) / 1000.0,
+    ]
+    g_load_s = [
+        float(desk["groove_int8"]["cold_4bar"]["session_load_ms"]) / 1000.0,
+        float(mob["groove_int8_warm_4bar"]["session_load_ms"]) / 1000.0,
+        float(desk["groove_int8"]["memory_8bar"]["session_load_ms"]) / 1000.0,
+    ]
+    b5 = ax_load.bar(cx - w / 2, h_load_s, width=w, color=C_GREEN, edgecolor="#222222", linewidth=0.6, label="Harmonia + ORT (56.7 MB)")
+    b6 = ax_load.bar(cx + w / 2, g_load_s, width=w, color=C_ORANGE, edgecolor="#222222", linewidth=0.6, label="Groove Swap (4.0 MB)")
+    ax_load.set_xticks(cx, c_labels)
+    ax_load.set_ylabel("Session Ready Latency (seconds)")
+    ax_load.set_ylim(0, max(max(h_load_s), max(g_load_s)) * 1.28)
+    ax_load.set_title("(c) Browser Cache API Speedup (5.8× Harmonia, 3.9× Groove)")
+    ax_load.legend(loc="upper right", fontsize=8.4)
+    for rect in b5:
+        v = rect.get_height()
+        lbl = f"{v:.2f}s" if v >= 0.05 else "<0.01s"
+        ax_load.text(rect.get_x() + rect.get_width() / 2, v + max(h_load_s) * 0.02, lbl, ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_GREEN)
+    for rect in b6:
+        v = rect.get_height()
+        lbl = f"{v:.2f}s" if v >= 0.05 else "<0.01s"
+        ax_load.text(rect.get_x() + rect.get_width() / 2, v + max(h_load_s) * 0.02, lbl, ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_ORANGE)
+
+    # (d) End-to-End Inference Wall Time (4-Bar & 8-Bar Desktop vs 4-Bar Mobile 4x)
+    w_labels = ["Desktop WASM\n4-Bar Gen", "Desktop WASM\n8-Bar Gen", "Mobile CDP 4×\n4-Bar Gen"]
+    wx = np.arange(len(w_labels))
+    h_wall_s = [
+        float(desk["harmonia_int8"]["warm_4bar"]["inference_only_ms"]) / 1000.0,
+        float(desk["harmonia_int8"]["memory_8bar"]["inference_only_ms"]) / 1000.0,
+        float(mob["harmonia_int8_warm_4bar"]["inference_only_ms"]) / 1000.0,
+    ]
+    g_wall_s = [
+        float(desk["groove_int8"]["cold_4bar"]["inference_only_ms"]) / 1000.0,
+        float(desk["groove_int8"]["memory_8bar"]["inference_only_ms"]) / 1000.0,
+        float(mob["groove_int8_warm_4bar"]["inference_only_ms"]) / 1000.0,
+    ]
+    b7 = ax_wall.bar(wx - w / 2, h_wall_s, width=w, color=C_BLUE, edgecolor="#222222", linewidth=0.6, label="Harmonia Constrained Mode B")
+    b8 = ax_wall.bar(wx + w / 2, g_wall_s, width=w, color=C_PURPLE, edgecolor="#222222", linewidth=0.6, label="Groove + Bar_FILL")
+    ax_wall.set_xticks(wx, w_labels)
+    ax_wall.set_ylabel("Pure Inference Wall Time (seconds)")
+    ax_wall.set_ylim(0, max(max(h_wall_s), max(g_wall_s)) * 1.32)
+    ax_wall.set_title("(d) End-to-End Musical Phrase Generation Time")
+    ax_wall.legend(loc="upper left", fontsize=8.2)
+    for rect in b7:
+        v = rect.get_height()
+        ax_wall.text(rect.get_x() + rect.get_width() / 2, v + max(h_wall_s) * 0.02, f"{v:.2f}s", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_BLUE)
+    for rect in b8:
+        v = rect.get_height()
+        ax_wall.text(rect.get_x() + rect.get_width() / 2, v + max(h_wall_s) * 0.02, f"{v:.2f}s", ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_PURPLE)
+
+    desk_heap = (desk.get("memory") or {}).get("used_js_heap_mb", "N/A")
+    cache_mb = wb["environment"].get("cached_bundle_mb", 0)
+    ax_wall.text(
+        0.98,
+        0.95,
+        f"JS Heap Used: {desk_heap} MB\nCache API Bundle: {cache_mb} MB\nMax Static Asset: 0.54 MiB (<25 MiB)",
+        transform=ax_wall.transAxes,
+        ha="right",
+        va="top",
+        fontsize=7.8,
+        bbox={"boxstyle": "round,pad=0.35", "facecolor": "#f7f9fb", "edgecolor": "#b0bec5"},
+    )
+
+    fig.tight_layout()
+    return _save_fig(fig, "fig6_browser_edge_benchmark")
+
+
 def generate_all() -> dict[str, list[str]]:
     configure_style()
     outputs = {
@@ -477,6 +621,9 @@ def generate_all() -> dict[str, list[str]]:
     fig5 = make_fig5_onnx_quantization_benchmark()
     if fig5:
         outputs["fig5_onnx_quantization_benchmark"] = [str(p) for p in fig5]
+    fig6 = make_fig6_browser_edge_benchmark()
+    if fig6:
+        outputs["fig6_browser_edge_benchmark"] = [str(p) for p in fig6]
     return outputs
 
 

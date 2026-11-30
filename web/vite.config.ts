@@ -45,14 +45,18 @@ function serveOrtRuntimePlugin(): Plugin {
     configureServer(server) {
       server.middlewares.use('/ort', ortMiddleware);
     },
-    configurePreviewServer(server) {
-      server.middlewares.use('/ort', ortMiddleware);
-    },
   };
 }
 
 export default defineConfig({
   plugins: [serveOrtRuntimePlugin(), react(), tailwindcss()],
+  resolve: {
+    alias: {
+      // Force external-WASM entry (ort.min.mjs) instead of ort.bundle.min.mjs so Vite
+      // never bundles the 29.52 MB JSEP .wasm into dist/assets/ (Cloudflare Pages 25 MiB limit).
+      'onnxruntime-web': path.resolve(__dirname, 'node_modules/onnxruntime-web/dist/ort.min.mjs'),
+    },
+  },
   server: {
     headers: COOP_COEP_HEADERS,
     fs: {

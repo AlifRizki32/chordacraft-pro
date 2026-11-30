@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "build": "npm run copy:ort && tsc --noEmit && vite build",
     "preview": "vite preview",
-    "verify": "node scripts/verify-stage06a.mjs"
+    "verify": "node scripts/verify-stage06a.mjs",
+    "bench:browser": "node scripts/benchmark-browser.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
@@ -25,6 +26,7 @@
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
+    "playwright-core": "^1.65.1",
     "tailwindcss": "^4.1.4",
     "typescript": "^5.8.3",
     "vite": "^6.3.5"

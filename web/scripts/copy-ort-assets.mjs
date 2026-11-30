@@ -13,12 +13,21 @@ if (!fs.existsSync(ortDist)) {
 }
 
 fs.mkdirSync(outDir, { recursive: true });
-const entries = fs.readdirSync(ortDist);
+
+// Remove any previously copied large .wasm files from public/ort so production dist/ stays strictly < 25 MiB
+for (const existing of fs.readdirSync(outDir)) {
+  fs.rmSync(path.join(outDir, existing), { force: true });
+}
+
+// Copy ONLY the tiny Emscripten .mjs glue modules (~72 KB total) needed same-origin in production;
+// in dev mode Vite serves .wasm directly from node_modules, and in prod .wasm streams from HF CDN + Cache API.
+const glueFiles = ['ort-wasm-simd-threaded.jsep.mjs', 'ort-wasm-simd-threaded.mjs'];
 let copied = 0;
-for (const name of entries) {
-  if (name.endsWith('.wasm') || name.endsWith('.mjs')) {
-    fs.copyFileSync(path.join(ortDist, name), path.join(outDir, name));
+for (const name of glueFiles) {
+  const src = path.join(ortDist, name);
+  if (fs.existsSync(src)) {
+    fs.copyFileSync(src, path.join(outDir, name));
     copied += 1;
   }
 }
-console.log(`[copy:ort] Synced ${copied} ORT runtime files -> web/public/ort/`);
+console.log(`[copy:ort] Synced ${copied} tiny ORT glue .mjs files -> web/public/ort/ (0 large .wasm in dist)`);

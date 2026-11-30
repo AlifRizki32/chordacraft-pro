@@ -1,0 +1,117 @@
+{
+  "benchmark_version": "1.0.0",
+  "generated_at_utc": "2026-11-30T01:37:32.488Z",
+  "environment": {
+    "os": "win32 10.0.26200 (x64)",
+    "cpu_model": "11th Gen Intel(R) Core(TM) i3-1115G4 @ 3.00GHz",
+    "logical_cores": 4,
+    "browser_executable": "msedge.exe",
+    "user_agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/158.0.0.0 Safari/537.36 Edg/158.0.0.0",
+    "server": "vite preview (static dist/ + COOP same-origin + COEP credentialless)",
+    "coop_header": "same-origin",
+    "coep_header": "credentialless",
+    "cross_origin_isolated": true,
+    "webgpu_available": true,
+    "wasm_worker_threads": 1,
+    "cached_bundle_bytes": 62191805,
+    "cached_bundle_mb": 59.31
+  },
+  "console_errors_count": 0,
+  "page_errors_count": 0,
+  "scenarios": {
+    "desktop_1x_wasm_simd": {
+      "viewport": "1280x800",
+      "cpu_throttling_rate": 1,
+      "memory": {
+        "used_js_heap_mb": 8.76,
+        "total_js_heap_mb": 46.87,
+        "js_heap_limit_mb": 4192
+      },
+      "harmonia_int8": {
+        "cold_4bar": {
+          "session_load_ms": 14068,
+          "ttft_ms": 216,
+          "tok_per_sec": 40,
+          "tokens_generated": 121,
+          "total_elapsed_ms": 17299,
+          "inference_only_ms": 3231,
+          "load_source": "cdn_cold"
+        },
+        "warm_4bar": {
+          "session_load_ms": 2437,
+          "ttft_ms": 173,
+          "tok_per_sec": 42,
+          "tokens_generated": 121,
+          "total_elapsed_ms": 5492,
+          "inference_only_ms": 3055,
+          "load_source": "cache_hit"
+        },
+        "memory_8bar": {
+          "session_load_ms": 0,
+          "ttft_ms": 37,
+          "tok_per_sec": 55.3,
+          "tokens_generated": 254,
+          "total_elapsed_ms": 4612,
+          "inference_only_ms": 4612,
+          "load_source": "memory_session"
+        }
+      },
+      "groove_int8": {
+        "cold_4bar": {
+          "session_load_ms": 1390,
+          "ttft_ms": 7,
+          "tok_per_sec": 300.4,
+          "tokens_generated": 157,
+          "total_elapsed_ms": 1919,
+          "inference_only_ms": 529,
+          "load_source": "cdn_cold"
+        },
+        "warm_4bar": {
+          "session_load_ms": 1811,
+          "ttft_ms": 139,
+          "tok_per_sec": 110.9,
+          "tokens_generated": 157,
+          "total_elapsed_ms": 3369,
+          "inference_only_ms": 1558,
+          "load_source": "cache_hit"
+        },
+        "memory_8bar": {
+          "session_load_ms": 0,
+          "ttft_ms": 36,
+          "tok_per_sec": 180.8,
+          "tokens_generated": 480,
+          "total_elapsed_ms": 2695,
+          "inference_only_ms": 2695,
+          "load_source": "memory_session"
+        }
+      }
+    },
+    "mobile_4x_throttled_wasm_simd": {
+      "viewport": "390x844",
+      "cpu_throttling_rate": 4,
+      "memory": {
+        "used_js_heap_mb": 37.16,
+        "total_js_heap_mb": 54.01,
+        "js_heap_limit_mb": 4192
+      },
+      "harmonia_int8_warm_4bar": {
+        "session_load_ms": 2745,
+        "ttft_ms": 226,
+        "tok_per_sec": 37.2,
+        "tokens_generated": 121,
+        "total_elapsed_ms": 6207,
+        "inference_only_ms": 3462,
+        "load_source": "cache_hit"
+      },
+      "groove_int8_warm_4bar": {
+        "session_load_ms": 354,
+        "ttft_ms": 12,
+        "tok_per_sec": 198,
+        "tokens_generated": 157,
+        "total_elapsed_ms": 1163,
+        "inference_only_ms": 809,
+        "load_source": "cache_hit"
+      }
+    }
+  }
+}

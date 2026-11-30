@@ -1,0 +1,53 @@
+{
+  "repo_id": "Jamaludinnnnm/chordacraft-onnx",
+  "ort_version": "1.31.1",
+  "hf_commit_url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/commit/35e8f8763c00dcc8dc940638298a28d77fc2c421",
+  "http_head_checks": [
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/models.json",
+      "status_code": 200,
+      "expected_bytes": 9702,
+      "content_length": 9702,
+      "final_url_host": "huggingface.co",
+      "cors_allow_origin": "https://huggingface.co",
+      "verified_200_ok": true
+    },
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/ort/ort-wasm-simd-threaded.jsep.wasm",
+      "status_code": 200,
+      "expected_bytes": 29520971,
+      "content_length": 29520971,
+      "final_url_host": "us.aws.cdn.hf.co",
+      "cors_allow_origin": "*",
+      "verified_200_ok": true
+    },
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/ort/ort-wasm-simd-threaded.jsep.mjs",
+      "status_code": 200,
+      "expected_bytes": 47250,
+      "content_length": 47250,
+      "final_url_host": "huggingface.co",
+      "cors_allow_origin": "https://huggingface.co",
+      "verified_200_ok": true
+    },
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/ort/ort-wasm-simd-threaded.wasm",
+      "status_code": 200,
+      "expected_bytes": 14848852,
+      "content_length": 14848852,
+      "final_url_host": "us.aws.cdn.hf.co",
+      "cors_allow_origin": "*",
+      "verified_200_ok": true
+    },
+    {
+      "url": "https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/ort/ort-wasm-simd-threaded.mjs",
+      "status_code": 200,
+      "expected_bytes": 24738,
+      "content_length": 24738,
+      "final_url_host": "huggingface.co",
+      "cors_allow_origin": "https://huggingface.co",
+      "verified_200_ok": true
+    }
+  ],
+  "all_200_ok_and_wasm_cors_wildcard": true
+}

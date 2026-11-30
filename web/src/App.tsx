@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { StudioAudioEngine, barDurationSeconds, renderProjectToWavBlob, PianoSourceKind } from './audio/audioEngine';
 import { AiControlPanel } from './components/AiControlPanel';
+import { CreditsModal } from './components/CreditsModal';
 import { DrumGridCanvas } from './components/DrumGridCanvas';
 import { PianoRollCanvas } from './components/PianoRollCanvas';
 import { TransportBar } from './components/TransportBar';
 import { STARTER_PRESETS, parseChordTokenString } from './data/presets';
+import { Lang, TRANSLATIONS, getInitialLang, persistLang } from './i18n/translations';
 import {
   exportProjectJsonFile,
   loadProjectFromIndexedDb,
@@ -26,9 +28,49 @@ import { AiWorkerClient } from './workers/aiClient';
 
 const PX_PER_BAR = 240;
 
+export interface BenchRunOptions {
+  mode: AiMode;
+  precision?: PrecisionBundle;
+  targetBars?: number;
+  density?: number;
+  temperature?: number;
+  chordGuidanceLambda?: number;
+  grooveStyleIdx?: number;
+  grooveFillBar?: number;
+  seed?: number;
+}
+
+declare global {
+  interface Window {
+    __CHORDACRAFT_BENCH__?: {
+      waitReady: () => Promise<{
+        crossOriginIsolated: boolean;
+        wasmThreads: number;
+        webGpuAvailable: boolean;
+        cachedModels: string[];
+        cachedBytesTotal: number;
+      }>;
+      runGenerate: (opts: BenchRunOptions) => Promise<GenerationTelemetry>;
+      clearCache: () => Promise<void>;
+      getCacheState: () => { cachedModels: string[]; cachedBytesTotal: number };
+    };
+  }
+}
+
 export const App: React.FC = () => {
+  const [lang, setLang] = useState<Lang>(() => getInitialLang());
+  const t = TRANSLATIONS[lang];
+
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true,
+  );
+  const [creditsOpen, setCreditsOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.location.pathname.replace(/\/+$/, '') === '/credits' : false,
+  );
+
   const [project, setProject] = useState<StudioProject>(() => STARTER_PRESETS[0].build());
   const [undoStack, setUndoStack] = useState<StudioProject[]>([]);
+  const [redoStack, setRedoStack] = useState<StudioProject[]>([]);
 
   // Transport & Playback state
   const [isPlaying, setIsPlaying] = useState(false);
@@ -53,6 +95,7 @@ export const App: React.FC = () => {
   const [telemetry, setTelemetry] = useState<GenerationTelemetry | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [cachedModels, setCachedModels] = useState<string[]>([]);
+  const [cachedBytesTotal, setCachedBytesTotal] = useState<number>(0);
   const [crossOriginIsolated, setCrossOriginIsolated] = useState<boolean>(
     typeof self !== 'undefined' ? Boolean(self.crossOriginIsolated) : false,
   );
@@ -65,6 +108,54 @@ export const App: React.FC = () => {
   const audioRef = useRef<StudioAudioEngine | null>(null);
   const aiClientRef = useRef<AiWorkerClient | null>(null);
   const loadedDbRef = useRef(false);
+  const projectRef = useRef(project);
+  projectRef.current = project;
+  const cacheStateRef = useRef({ cachedModels, cachedBytesTotal });
+  cacheStateRef.current = { cachedModels, cachedBytesTotal };
+
+  const openCreditsRoute = useCallback(() => {
+    setCreditsOpen(true);
+    if (typeof window !== 'undefined' && window.location.pathname !== '/credits') {
+      window.history.pushState({}, '', '/credits');
+    }
+  }, []);
+
+  const closeCreditsRoute = useCallback(() => {
+    setCreditsOpen(false);
+    if (typeof window !== 'undefined' && window.location.pathname === '/credits') {
+      window.history.pushState({}, '', '/');
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setCreditsOpen(window.location.pathname.replace(/\/+$/, '') === '/credits');
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const handleToggleLang = useCallback(() => {
+    setLang((prev) => {
+      const next: Lang = prev === 'id' ? 'en' : 'id';
+      persistLang(next);
+      return next;
+    });
+  }, []);
+
+  const alignDrumsToBars = useCallback(
+    (drums: DrumPiece, count: number, bpm: number, ts: TimeSigStr): DrumPiece => {
+      const bars = Array.from({ length: count }, (_, idx) => {
+        const existing = drums.bars[idx];
+        return existing ?? { is_fill: idx === count - 1, hits: [] };
+      });
+      return {
+        header: { ...drums.header, tempo_bpm: bpm, time_sig_str: ts, bars_count: count },
+        bars,
+      };
+    },
+    [],
+  );
 
   // Initialize AudioEngine & AI Worker once
   useEffect(() => {
@@ -79,7 +170,10 @@ export const App: React.FC = () => {
         setCachedModels((prev) => (prev.includes(p.modelKey) ? prev : [...prev, p.modelKey]));
       }
     };
-    client.onCacheChanged = (keys) => setCachedModels(keys);
+    client.onCacheChanged = (keys, bytes) => {
+      setCachedModels(keys);
+      setCachedBytesTotal(bytes);
+    };
     aiClientRef.current = client;
 
     client
@@ -89,6 +183,7 @@ export const App: React.FC = () => {
         setWasmThreads(info.wasmThreads);
         setWebGpuAvailable(info.webGpuAvailable);
         setCachedModels(info.cachedModels);
+        setCachedBytesTotal(info.cachedBytesTotal);
       })
       .catch((err) => {
         setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -101,18 +196,98 @@ export const App: React.FC = () => {
       }
     });
 
+    // Expose deterministic browser benchmark hook for Stage 06B automated Playwright tests
+    window.__CHORDACRAFT_BENCH__ = {
+      waitReady: async () => {
+        const info = await client.init();
+        return {
+          crossOriginIsolated: info.crossOriginIsolated,
+          wasmThreads: info.wasmThreads,
+          webGpuAvailable: info.webGpuAvailable,
+          cachedModels: info.cachedModels,
+          cachedBytesTotal: info.cachedBytesTotal,
+        };
+      },
+      runGenerate: async (opts: BenchRunOptions) => {
+        const cur = projectRef.current;
+        const reqBars = opts.targetBars ?? 4;
+        const reqMode = opts.mode;
+        const reqPrec = opts.precision ?? 'int8';
+        let workingPiano = cur.piano;
+        if (reqMode === 'chords_to_piano' && workingPiano.bars.length !== reqBars) {
+          const padded: PianoBar[] = Array.from({ length: reqBars }, (_, i) => {
+            const src = workingPiano.bars[i % Math.max(1, workingPiano.bars.length)];
+            return src ? { chords: src.chords, notes: [] } : { chords: [], notes: [] };
+          });
+          workingPiano = { ...workingPiano, bars: padded };
+        }
+        setIsGenerating(true);
+        try {
+          const res = await client.generate(
+            {
+              mode: reqMode,
+              precision: reqPrec,
+              piano: workingPiano,
+              drums: cur.drums,
+              targetBars: reqBars,
+              density: opts.density ?? 2,
+              temperature: opts.temperature ?? 0.75,
+              topP: 0.9,
+              repetitionPenalty: 1.12,
+              chordGuidanceLambda: opts.chordGuidanceLambda ?? 1.8,
+              infillStartBar: 1,
+              infillEndBar: Math.min(2, Math.max(1, reqBars - 2)),
+              grooveStyleIdx: opts.grooveStyleIdx ?? 6,
+              grooveFillBar: opts.grooveFillBar ?? reqBars - 1,
+              seed: opts.seed ?? 42,
+            },
+            (stream) => {
+              setTelemetry(stream.telemetry);
+            },
+          );
+          setTelemetry(res.telemetry);
+          setProject((prev) => {
+            if (res.piano) {
+              return {
+                ...prev,
+                piano: res.piano,
+                drums: alignDrumsToBars(
+                  prev.drums,
+                  res.piano.bars.length,
+                  res.piano.header.tempo_bpm,
+                  res.piano.header.time_sig_str as TimeSigStr,
+                ),
+              };
+            }
+            if (res.drums) {
+              return { ...prev, drums: res.drums };
+            }
+            return prev;
+          });
+          return res.telemetry;
+        } finally {
+          setIsGenerating(false);
+        }
+      },
+      clearCache: async () => {
+        await client.clearCache();
+      },
+      getCacheState: () => cacheStateRef.current,
+    };
+
     return () => {
+      delete window.__CHORDACRAFT_BENCH__;
       audio.dispose();
     };
-  }, []);
+  }, [alignDrumsToBars]);
 
   // Debounced IndexedDB autosave
   useEffect(() => {
     if (!loadedDbRef.current) return;
-    const t = setTimeout(() => {
+    const timer = setTimeout(() => {
       void saveProjectToIndexedDb(project);
     }, 500);
-    return () => clearTimeout(t);
+    return () => clearTimeout(timer);
   }, [project]);
 
   // Sync Tone.Transport whenever project or loop changes
@@ -147,6 +322,7 @@ export const App: React.FC = () => {
     setProject((prev) => {
       if (pushUndo) {
         setUndoStack((st) => [...st.slice(-24), prev]);
+        setRedoStack([]);
       }
       return updater(prev);
     });
@@ -156,8 +332,23 @@ export const App: React.FC = () => {
     setUndoStack((st) => {
       if (st.length === 0) return st;
       const last = st[st.length - 1];
-      setProject(last);
+      setProject((cur) => {
+        setRedoStack((rs) => [...rs.slice(-24), cur]);
+        return last;
+      });
       return st.slice(0, -1);
+    });
+  }, []);
+
+  const handleRedo = useCallback(() => {
+    setRedoStack((rs) => {
+      if (rs.length === 0) return rs;
+      const next = rs[rs.length - 1];
+      setProject((cur) => {
+        setUndoStack((st) => [...st.slice(-24), cur]);
+        return next;
+      });
+      return rs.slice(0, -1);
     });
   }, []);
 
@@ -179,14 +370,25 @@ export const App: React.FC = () => {
     setBarBeatLabel('01:1');
   }, []);
 
-  // Spacebar = Play/Pause, Ctrl+Z = Undo
+  // Global DAW Keyboard Shortcuts: Space = Play/Pause, Ctrl+Z = Undo, Ctrl+Y / Ctrl+Shift+Z = Redo, Esc = Close modal
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && creditsOpen) {
+        e.preventDefault();
+        closeCreditsRoute();
+        return;
+      }
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA') return;
       if (e.code === 'Space') {
         e.preventDefault();
         void handleTogglePlay();
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === 'z') {
+        e.preventDefault();
+        handleRedo();
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y') {
+        e.preventDefault();
+        handleRedo();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
         handleUndo();
@@ -194,18 +396,7 @@ export const App: React.FC = () => {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [handleTogglePlay, handleUndo]);
-
-  const alignDrumsToBars = (drums: DrumPiece, count: number, bpm: number, ts: TimeSigStr): DrumPiece => {
-    const bars = Array.from({ length: count }, (_, idx) => {
-      const existing = drums.bars[idx];
-      return existing ?? { is_fill: idx === count - 1, hits: [] };
-    });
-    return {
-      header: { ...drums.header, tempo_bpm: bpm, time_sig_str: ts, bars_count: count },
-      bars,
-    };
-  };
+  }, [creditsOpen, closeCreditsRoute, handleTogglePlay, handleUndo, handleRedo]);
 
   const handleChangeBars = (bars: PianoBar[]) => {
     commitProject((prev) => ({
@@ -217,7 +408,7 @@ export const App: React.FC = () => {
         prev.piano.header.tempo_bpm,
         prev.piano.header.time_sig_str as TimeSigStr,
       ),
-    }), false);
+    }));
   };
 
   const handleGenerate = async () => {
@@ -226,7 +417,6 @@ export const App: React.FC = () => {
     setErrorMsg(null);
     setIsGenerating(true);
 
-    // Ensure piano track has at least `targetBars` chord slots for Chords -> Piano
     let workingPiano = project.piano;
     if (aiMode === 'chords_to_piano' && workingPiano.bars.length !== targetBars) {
       const padded: PianoBar[] = Array.from({ length: targetBars }, (_, i) => {
@@ -256,13 +446,15 @@ export const App: React.FC = () => {
           infillStartBar,
           infillEndBar,
           grooveStyleIdx,
-          grooveFillBar: aiMode === 'add_groove' && grooveFillBar >= grooveTargetBars ? grooveTargetBars - 1 : grooveFillBar,
+          grooveFillBar:
+            aiMode === 'add_groove' && grooveFillBar >= grooveTargetBars ? grooveTargetBars - 1 : grooveFillBar,
         },
         (stream) => {
           setTelemetry(stream.telemetry);
           setProject((prev) => {
             if (!pushedUndo) {
               setUndoStack((st) => [...st.slice(-24), snapshotBefore]);
+              setRedoStack([]);
               pushedUndo = true;
             }
             if (stream.piano) {
@@ -290,6 +482,7 @@ export const App: React.FC = () => {
       setProject((prev) => {
         if (!pushedUndo) {
           setUndoStack((st) => [...st.slice(-24), snapshotBefore]);
+          setRedoStack([]);
           pushedUndo = true;
         }
         if (res.piano) {
@@ -409,6 +602,9 @@ export const App: React.FC = () => {
     <div className="flex h-screen flex-col overflow-hidden bg-[#0a0d14] text-slate-100">
       <TransportBar
         title={project.title}
+        lang={lang}
+        t={t}
+        sidebarOpen={sidebarOpen}
         isPlaying={isPlaying}
         loop={loop}
         bpm={project.piano.header.tempo_bpm}
@@ -418,10 +614,14 @@ export const App: React.FC = () => {
         metronomeEnabled={project.mixer.metronomeEnabled}
         barBeatLabel={barBeatLabel}
         canUndo={undoStack.length > 0}
+        canRedo={redoStack.length > 0}
         isExportingWav={isExportingWav}
         crossOriginIsolated={crossOriginIsolated}
         wasmThreads={wasmThreads}
         pianoSource={pianoSource}
+        onToggleSidebar={() => setSidebarOpen((v) => !v)}
+        onToggleLang={handleToggleLang}
+        onOpenCredits={openCreditsRoute}
         onTogglePlay={() => void handleTogglePlay()}
         onStop={handleStop}
         onToggleLoop={() => setLoop((l) => !l)}
@@ -455,6 +655,7 @@ export const App: React.FC = () => {
           }))
         }
         onUndo={handleUndo}
+        onRedo={handleRedo}
         onSelectPreset={(presetId) => {
           const found = STARTER_PRESETS.find((p) => p.id === presetId);
           if (found) {
@@ -470,51 +671,62 @@ export const App: React.FC = () => {
       />
 
       <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
-        <AiControlPanel
-          mode={aiMode}
-          precision={precision}
-          targetBars={targetBars}
-          density={density}
-          temperature={temperature}
-          chordGuidanceLambda={chordGuidanceLambda}
-          infillStartBar={infillStartBar}
-          infillEndBar={infillEndBar}
-          totalBars={project.piano.bars.length}
-          grooveStyleIdx={grooveStyleIdx}
-          grooveFillBar={grooveFillBar}
-          isGenerating={isGenerating}
-          cachedModels={cachedModels}
-          webGpuAvailable={webGpuAvailable}
-          downloadProgress={downloadProgress}
-          telemetry={telemetry}
-          errorMsg={errorMsg}
-          onChangeMode={setAiMode}
-          onChangePrecision={setPrecision}
-          onChangeTargetBars={(n) => {
-            setTargetBars(n);
-            setGrooveFillBar(n - 1);
-          }}
-          onChangeDensity={setDensity}
-          onChangeTemperature={setTemperature}
-          onChangeChordGuidance={setChordGuidanceLambda}
-          onChangeInfillRange={(s, e) => {
-            setInfillStartBar(s);
-            setInfillEndBar(e);
-          }}
-          onChangeGrooveStyle={setGrooveStyleIdx}
-          onChangeGrooveFillBar={setGrooveFillBar}
-          onGenerate={() => void handleGenerate()}
-          onCancel={() => aiClientRef.current?.cancel()}
-          onPreload={() => {
-            setErrorMsg(null);
-            void aiClientRef.current?.preload(precision).catch((e) => setErrorMsg(String(e)));
-          }}
-          onClearCache={() => void aiClientRef.current?.clearCache()}
-          onAutoDetectChords={() => void handleAutoDetectChords()}
-        />
+        {sidebarOpen && (
+          <AiControlPanel
+            t={t}
+            mode={aiMode}
+            precision={precision}
+            targetBars={targetBars}
+            density={density}
+            temperature={temperature}
+            chordGuidanceLambda={chordGuidanceLambda}
+            infillStartBar={infillStartBar}
+            infillEndBar={infillEndBar}
+            totalBars={project.piano.bars.length}
+            grooveStyleIdx={grooveStyleIdx}
+            grooveFillBar={grooveFillBar}
+            isGenerating={isGenerating}
+            cachedModels={cachedModels}
+            cachedBytesTotal={cachedBytesTotal}
+            webGpuAvailable={webGpuAvailable}
+            downloadProgress={downloadProgress}
+            telemetry={telemetry}
+            errorMsg={errorMsg}
+            onChangeMode={setAiMode}
+            onChangePrecision={setPrecision}
+            onChangeTargetBars={(n) => {
+              setTargetBars(n);
+              setGrooveFillBar(n - 1);
+            }}
+            onChangeDensity={setDensity}
+            onChangeTemperature={setTemperature}
+            onChangeChordGuidance={setChordGuidanceLambda}
+            onChangeInfillRange={(s, e) => {
+              setInfillStartBar(s);
+              setInfillEndBar(e);
+            }}
+            onChangeGrooveStyle={setGrooveStyleIdx}
+            onChangeGrooveFillBar={setGrooveFillBar}
+            onGenerate={() => void handleGenerate()}
+            onCancel={() => aiClientRef.current?.cancel()}
+            onPreload={() => {
+              setErrorMsg(null);
+              void aiClientRef.current
+                ?.preload(precision)
+                .then((summary) => {
+                  setCachedModels(summary.keys);
+                  setCachedBytesTotal(summary.bytesTotal);
+                })
+                .catch((e) => setErrorMsg(String(e)));
+            }}
+            onClearCache={() => void aiClientRef.current?.clearCache()}
+            onAutoDetectChords={() => void handleAutoDetectChords()}
+          />
+        )}
 
         <main className="flex min-h-0 min-w-0 flex-1 flex-col">
           <PianoRollCanvas
+            t={t}
             piano={project.piano}
             pxPerBar={PX_PER_BAR}
             aiMode={aiMode}
@@ -539,6 +751,7 @@ export const App: React.FC = () => {
           />
 
           <DrumGridCanvas
+            t={t}
             drums={project.drums}
             pxPerBar={PX_PER_BAR}
             mixer={project.mixer}
@@ -547,7 +760,7 @@ export const App: React.FC = () => {
             isPlaying={isPlaying}
             scrollLeft={scrollLeft}
             onScrollLeftChange={setScrollLeft}
-            onChangeDrums={(d) => commitProject((prev) => ({ ...prev, drums: d }), false)}
+            onChangeDrums={(d) => commitProject((prev) => ({ ...prev, drums: d }))}
             onChangeMixer={(m: MixerState) => setProject((prev) => ({ ...prev, mixer: m }))}
             onPreviewDrum={(gm, v) => void audioRef.current?.previewDrumHit(gm, v)}
             onClearPiano={() =>
@@ -562,6 +775,42 @@ export const App: React.FC = () => {
           />
         </main>
       </div>
+
+      {/* Compact Legal & Open-Source Attribution Footer */}
+      <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-800/90 bg-[#0d121d] px-3 py-1 text-[10px] text-slate-400">
+        <div className="flex flex-wrap items-center gap-2">
+          <span>ChordaCraft v1.0 · Rust WASM + ONNX Runtime Web</span>
+          <span className="hidden text-slate-600 sm:inline">·</span>
+          <span className="hidden sm:inline">PDMX (CC0) · Groove MIDI (CC-BY 4.0) · Salamander (CC-BY 3.0)</span>
+        </div>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={openCreditsRoute}
+            className="font-medium text-sky-400 hover:text-sky-300 hover:underline"
+          >
+            {t.creditsBtn} (/credits)
+          </button>
+          <a
+            href="https://huggingface.co/Jamaludinnnnm/chordacraft-onnx"
+            target="_blank"
+            rel="noreferrer"
+            className="hover:text-slate-200 hover:underline"
+          >
+            HF ONNX
+          </a>
+          <a
+            href="https://github.com/AlifRizki32/chordacraft-pro"
+            target="_blank"
+            rel="noreferrer"
+            className="hover:text-slate-200 hover:underline"
+          >
+            GitHub
+          </a>
+        </div>
+      </footer>
+
+      <CreditsModal open={creditsOpen} t={t} onClose={closeCreditsRoute} />
     </div>
   );
 };

@@ -139,15 +139,35 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
 
 ---
 
-## 7. Tahap 06A — Fondasi Web Studio (`web/`, 100% Static Serverless SPA)
+## 7. Tahap 06A & 06B — Arsitektur Web Studio Produksi (`web/`), Solusi `< 25 MiB` Cloudflare Pages & Benchmark Latensi Browser Nyata
 
-1. **Arsitektur & Solusi CORS:**
-   - `web/public/models.json` dan `web/public/vocab.json` disajikan *same-origin* untuk menghindari pembatasan header `CORS: https://huggingface.co`, sementara biner `.onnx` (`CORS: *`) diunduh dengan `{ mode: 'cors', credentials: 'omit' }`, verifikasi SHA-256, dan disimpan di Browser Cache API (`chordacraft-models-v1`).
-   - Header `Cross-Origin-Opener-Policy: same-origin` dan `Cross-Origin-Embedder-Policy: credentialless` diaktifkan di `web/vite.config.ts` maupun `web/public/_headers` untuk mendukung `SharedArrayBuffer` multi-thread WASM SIMD dengan fallback otomatis `numThreads = 1`.
-2. **Rust WASM (`web/src/wasm/`):** Modul `chordacraft_core` (`364.96 kB` / `143.88 kB` gzip) mengekspor `WasmGrammarSampler`, `WasmGrooveSampler`, detektor akor (`detect_chord_from_pitches`), serta ekspor MIDI multitrack dengan humanizer (`export_humanized_multitrack_midi_bytes`).
-3. **Verifikasi Build Produksi (`Vite 6.4.6` + `tsc --noEmit`):** `index.js = 542.35 kB` (`152.56 kB` gzip), `aiWorker.js = 439.97 kB`, `index.css = 32.44 kB` (`6.42 kB` gzip), serta `STAGE06A_WEB_INTEGRATION_VERIFIED_OK`.
+1. **Arsitektur Tanpa Server Rp 0 & Solusi Permanen Batas `25 MiB` Cloudflare Pages:**
+   - Seluruh aplikasi studio berjalan **100% statis di sisi klien** (`Vite 6.4.6` + `React 19` + `TypeScript 5.8` + `Tailwind v4` + `Tone.js` + `Rust WASM` + `onnxruntime-web 1.31.1`) tanpa server inferensi atau API berbayar.
+   - Untuk mematuhi batas keras **25 MiB per berkas** pada Cloudflare Pages *free tier* sekaligus menghindari pembatasan CORS pada berkas teks kecil di `huggingface.co`:
+     - `web/public/models.json`, `web/public/vocab.json`, dan lem modul ES `web/public/ort/ort-wasm-simd-threaded.jsep.mjs` (`47,25 KB`) disajikan *same-origin* (`0 ms` latensi, bebas CORS).
+     - `vite.config.ts` mengarahkan resolusi `'onnxruntime-web'` ke entri *external-WASM* resmi (`dist/ort.min.mjs`), sementara biner runtime `ort-wasm-simd-threaded.jsep.wasm` (`29,52 MB`) serta bobot model `.onnx` diunduh dari CDN publik `Jamaludinnnnm/chordacraft-onnx` (`us.aws.cdn.hf.co`, `HTTP 200 OK`, `CORS: *`), diverifikasi `SHA-256`, dan disimpan permanen di Browser Cache API (`chordacraft-models-v1`, total bundel penuh `59,31 MB`).
+     - Hasil verifikasi produksi `npm run verify`: berkas terbesar di seluruh `web/dist/` hanya **`0,537 MiB` (`563.231 byte` — 46× lebih kecil dari batas 25 MiB)**, lengkap dengan `web/public/_headers` (`COOP: same-origin`, `COEP: credentialless`) dan `web/public/_redirects` (`/* /index.html 200`).
+2. **Temuan Teknis Deadlock `em-pthread` & Isolasi Web Worker:**
+   - Pada arsitektur Chromium, pemanggilan `ort.InferenceSession.create()` dengan `numThreads > 1` di dalam *dedicated module Web Worker* (`new Worker(..., { type: 'module' })`) memicu *nested worker deadlock* saat Emscripten mem-fork sub-worker `em-pthread`. Konfigurasi produksi mengunci `ort.env.wasm.numThreads = 1`, `ort.env.wasm.simd = true`, dan `ort.env.wasm.proxy = false` di dalam `aiWorker.ts`, sehingga inferensi WASM SIMD berjalan mulus di luar *main thread* tanpa pernah menurunkan *frame rate* Canvas Piano Roll 60 FPS maupun *audio scheduler* Tone.js.
+   - Rute legal `/credits` (modal & URL langsung), dukungan dwibahasa penuh (`ID`/`EN` tersimpan di `localStorage`), tata letak responsif laptop 13"/mobile, serta pintasan DAW (`Space`, `Ctrl+Z`, `Ctrl+Y`, `Delete`, `Esc`) telah terintegrasi penuh.
+3. **Benchmark Latensi Nyata di Browser (`docs/paper/06_web_benchmark/browser_benchmark.json`, `fig6_browser_edge_benchmark`):**
+   - Diuji secara otomatis menggunakan `playwright-core` + Microsoft Edge Chromium (`HeadlessEdg/158.0`, CPU laptop entry-level **11th Gen Intel Core i3-1115G4 @ 3.00 GHz**, 4 *logical cores*) terhadap build produksi `vite preview` dengan **`0` error konsol dan `0` page error**:
+
+| Skenario & Mode Uji | Sumber Muat (`loadSource`) | Muat Sesi (`sessionLoad`) | `TTFT` | Kecepatan Decode (`tok/s`) | Token (`Bar`) | Waktu Inferensi Murni | Total Waktu Dinding |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Desktop (`1280×800`, `1×`) — Harmonia INT8 4-Bar (Cold)** | `cdn_cold` *(56,66 MB CDN)* | `14.068 ms` | `216 ms` | `40,0 tok/s` | `121` (`4`) | `3,23 dtk` | `17,30 dtk` |
+| **Desktop (`1280×800`, `1×`) — Harmonia INT8 4-Bar (Warm)** | `cache_hit` *(5,77× cepat)* | **`2.437 ms`** | `173 ms` | `42,0 tok/s` | `121` (`4`) | **`3,06 dtk`** | `5,49 dtk` |
+| **Desktop (`1280×800`, `1×`) — Harmonia INT8 8-Bar (Memori)** | `memory_session` | **`0 ms`** | **`37 ms`** | **`55,3 tok/s`** | `254` (`8`) | **`4,61 dtk`** | **`4,61 dtk`** |
+| **Desktop (`1280×800`, `1×`) — Groove INT8 4-Bar (Cold)** | `cdn_cold` *(4,01 MB CDN)* | `1.390 ms` | `7 ms` | **`300,4 tok/s`** | `157` (`4`) | `0,53 dtk` | `1,92 dtk` |
+| **Desktop (`1280×800`, `1×`) — Groove INT8 4-Bar (Warm)** | `cache_hit` *(Reload penuh)* | `1.811 ms` | `139 ms` | `110,9 tok/s` | `157` (`4`) | `1,56 dtk` | `3,37 dtk` |
+| **Desktop (`1280×800`, `1×`) — Groove INT8 8-Bar (Memori)** | `memory_session` | **`0 ms`** | **`36 ms`** | **`180,8 tok/s`** | `480` (`8`) | **`2,70 dtk`** | **`2,70 dtk`** |
+| **Mobile CDP (`390×844`, `4× CPU Slowdown`) — Harmonia 4-Bar** | `cache_hit` | `2.745 ms` | `226 ms` | `37,2 tok/s` | `121` (`4`) | `3,46 dtk` | `6,21 dtk` |
+| **Mobile CDP (`390×844`, `4× CPU Slowdown`) — Groove 4-Bar** | `cache_hit` | `354 ms` | `12 ms` | `198,0 tok/s` | `157` (`4`) | `0,81 dtk` | `1,16 dtk` |
+
+   - **Catatan Metodologis Mobile CDP & Memori:** Pemakaian *JS Heap* puncak terukur hanya **`8,76 MB`–`37,16 MB` (`totalJSHeapSize <= 54,01 MB`)**, sangat aman untuk perangkat mobile RAM 4 GB. Pengujian langsung terhadap protokol Chromium CDP menemukan bahwa `Emulation.setCPUThrottlingRate({ rate: 4 })` memperlambat *Main UI Thread* sebesar `4×` (sementara *Dedicated Worker* berjalan pada *thread* OS terpisah; respons CDP `-32000: Operation is only supported for pages, not workers`). Hal ini membuktikan secara empiris bahwa arsitektur `aiWorker.ts` mengisolasi inferensi saraf dari kemacetan *main thread*, sementara estimasi batas bawah analitik `÷4` pada inti SoC ARMv8 *entry-level* tetap menghasilkan ~`10,5–13,8 tok/s` (`~8,8–11,5 dtk` untuk 4 bar piano) dan ~`45–75 tok/s` (`~2,1–3,5 dtk` untuk 4 bar drum).
 
 ---
 
-## 8. Daftar Tahap Berikutnya
-- **Tahap 06B** *(menunggu uji langsung oleh user & keputusan GO)*: Polish UX/i18n, halaman `/credits` & lisensi terbuka, Benchmark Latensi Browser/Mobile SINTA 2 (`docs/paper/05_listening_test/`), & deploy Cloudflare Pages (`*.pages.dev`).
+## 8. Status Kesiapan Rilis & Tahap Berikutnya
+- **Tahap 00 s/d Tahap 06B (SELESAI & TERVERIFIKASI):** Seluruh kode sumber, model ONNX publik + runtime ORT CDN (`Jamaludinnnnm/chordacraft-onnx`), 6 grafik publikasi SINTA 2 (`fig1` s/d `fig6`), dan paket produksi `web/dist/` (`< 0,54 MiB` per berkas) siap dideploy ke Cloudflare Pages (`Root directory: web`, `Build command: npm run build`, `Build output directory: dist`).
+- **Tahap 07 (Opsional / Penulisan Naskah SINTA 2 & Uji Pendengaran Subjektif MOS):** Penyusunan naskah jurnal lengkap beserta paket kuesioner *blind listening test* (`docs/paper/05_listening_test/`) dari sampel MIDI/WAV yang telah terarsip.

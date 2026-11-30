@@ -15,14 +15,18 @@ import { chordEventToTokenString } from '../data/presets';
 import {
   DrumPiece,
   GenerateRequest,
+  LoadSourceKind,
   ModelArtifactMeta,
   ModelsManifest,
+  OrtRuntimeAssetMeta,
   PianoPiece,
   PrecisionBundle,
   WorkerOutboundMessage,
 } from '../types/music';
 
 const MODEL_CACHE_NAME = 'chordacraft-models-v1';
+const FALLBACK_ORT_JSEP_WASM_URL =
+  'https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/ort/ort-wasm-simd-threaded.jsep.wasm';
 
 interface VocabJsonShape {
   tempo_bins: number[];
@@ -31,6 +35,7 @@ interface VocabJsonShape {
 }
 
 let wasmReady = false;
+let ortWasmBinaryLoaded = false;
 let manifest: ModelsManifest | null = null;
 let vocabMeta: VocabJsonShape | null = null;
 let cachedSessionKey: string | null = null;
@@ -125,27 +130,42 @@ async function computeSha256Hex(buffer: ArrayBuffer): Promise<string | null> {
   }
 }
 
-async function listCachedModelKeys(): Promise<string[]> {
-  if (!manifest || typeof caches === 'undefined') return [];
+async function getCacheSummary(): Promise<{ keys: string[]; bytesTotal: number }> {
+  if (!manifest || typeof caches === 'undefined') return { keys: [], bytesTotal: 0 };
   try {
     const cache = await caches.open(MODEL_CACHE_NAME);
     const keys: string[] = [];
+    let bytesTotal = 0;
     for (const [k, meta] of Object.entries(manifest.models)) {
       const hit = await cache.match(meta.url);
-      if (hit) keys.push(k);
+      if (hit) {
+        keys.push(k);
+        bytesTotal += Number(hit.headers.get('Content-Length') || meta.size_bytes);
+      }
     }
-    return keys;
+    const ortMeta = manifest.ort_runtime?.jsep_wasm;
+    if (ortMeta) {
+      const ortHit = await cache.match(ortMeta.url);
+      if (ortHit) {
+        keys.push('ort-wasm');
+        bytesTotal += Number(ortHit.headers.get('Content-Length') || ortMeta.size_bytes);
+      }
+    }
+    return { keys, bytesTotal };
   } catch {
-    return [];
+    return { keys: [], bytesTotal: 0 };
   }
 }
 
-async function fetchModelWithCache(modelKey: string, meta: ModelArtifactMeta): Promise<Uint8Array> {
+async function fetchBinaryWithCache(
+  assetKey: string,
+  meta: { filename: string; url: string; size_bytes: number; sha256?: string },
+): Promise<{ bytes: Uint8Array; fromCache: boolean }> {
   const totalBytes = meta.size_bytes;
   post({
     type: 'download-progress',
     progress: {
-      modelKey,
+      modelKey: assetKey,
       filename: meta.filename,
       loadedBytes: 0,
       totalBytes,
@@ -161,19 +181,19 @@ async function fetchModelWithCache(modelKey: string, meta: ModelArtifactMeta): P
       const cachedResp = await cache.match(meta.url);
       if (cachedResp) {
         const buf = await cachedResp.arrayBuffer();
-        if (buf.byteLength === meta.size_bytes) {
+        if (!meta.size_bytes || buf.byteLength === meta.size_bytes) {
           post({
             type: 'download-progress',
             progress: {
-              modelKey,
+              modelKey: assetKey,
               filename: meta.filename,
-              loadedBytes: totalBytes,
-              totalBytes,
+              loadedBytes: buf.byteLength,
+              totalBytes: buf.byteLength,
               percent: 100,
               phase: 'ready',
             },
           });
-          return new Uint8Array(buf);
+          return { bytes: new Uint8Array(buf), fromCache: true };
         }
         await cache.delete(meta.url);
       }
@@ -199,7 +219,7 @@ async function fetchModelWithCache(modelKey: string, meta: ModelArtifactMeta): P
     while (true) {
       if (abortRequested) {
         await reader.cancel();
-        throw new Error('Model download aborted by user');
+        throw new Error('Download aborted by user');
       }
       const { done, value } = await reader.read();
       if (done) break;
@@ -207,16 +227,16 @@ async function fetchModelWithCache(modelKey: string, meta: ModelArtifactMeta): P
         chunks.push(value);
         received += value.byteLength;
         const now = performance.now();
-        if (now - lastEmit > 120 || received >= expectedLen) {
+        if (now - lastEmit > 120 || (expectedLen > 0 && received >= expectedLen)) {
           lastEmit = now;
           post({
             type: 'download-progress',
             progress: {
-              modelKey,
+              modelKey: assetKey,
               filename: meta.filename,
               loadedBytes: received,
-              totalBytes: expectedLen,
-              percent: Math.min(99, Math.round((received / expectedLen) * 100)),
+              totalBytes: expectedLen || received,
+              percent: expectedLen > 0 ? Math.min(99, Math.round((received / expectedLen) * 100)) : 50,
               phase: 'downloading',
             },
           });
@@ -237,7 +257,7 @@ async function fetchModelWithCache(modelKey: string, meta: ModelArtifactMeta): P
   post({
     type: 'download-progress',
     progress: {
-      modelKey,
+      modelKey: assetKey,
       filename: meta.filename,
       loadedBytes: bytes.byteLength,
       totalBytes: bytes.byteLength,
@@ -249,9 +269,11 @@ async function fetchModelWithCache(modelKey: string, meta: ModelArtifactMeta): P
   const exactArrayBuffer = new ArrayBuffer(bytes.byteLength);
   new Uint8Array(exactArrayBuffer).set(bytes);
 
-  const sha = await computeSha256Hex(exactArrayBuffer);
-  if (sha && sha !== meta.sha256) {
-    throw new Error(`SHA-256 mismatch for ${meta.filename}: expected ${meta.sha256}, got ${sha}`);
+  if (meta.sha256) {
+    const sha = await computeSha256Hex(exactArrayBuffer);
+    if (sha && sha !== meta.sha256) {
+      throw new Error(`SHA-256 mismatch for ${meta.filename}: expected ${meta.sha256}, got ${sha}`);
+    }
   }
 
   if (cache) {
@@ -266,23 +288,55 @@ async function fetchModelWithCache(modelKey: string, meta: ModelArtifactMeta): P
         }),
       );
     } catch {
-      // Cache quota exceeded on constrained device — inference can still proceed in-memory
+      // Cache quota exceeded — continue in-memory
     }
   }
 
-  return bytes;
+  return { bytes, fromCache: false };
 }
 
-async function getOrCreateSession(modelKey: string): Promise<{ session: ort.InferenceSession; meta: ModelArtifactMeta; backend: string }> {
+async function ensureProductionOrtWasmBinary(): Promise<boolean> {
+  if (import.meta.env.DEV || ortWasmBinaryLoaded) {
+    return true;
+  }
+  const ortMeta: OrtRuntimeAssetMeta = manifest?.ort_runtime?.jsep_wasm ?? {
+    filename: 'ort-wasm-simd-threaded.jsep.wasm',
+    size_bytes: 29520971,
+    size_mb: 28.153,
+    sha256: '',
+    url: FALLBACK_ORT_JSEP_WASM_URL,
+  };
+  const { bytes, fromCache } = await fetchBinaryWithCache('ort-wasm', ortMeta);
+  const ab = new ArrayBuffer(bytes.byteLength);
+  new Uint8Array(ab).set(bytes);
+  ort.env.wasm.wasmBinary = ab;
+  ortWasmBinaryLoaded = true;
+  return fromCache;
+}
+
+async function getOrCreateSession(modelKey: string): Promise<{
+  session: ort.InferenceSession;
+  meta: ModelArtifactMeta;
+  backend: string;
+  loadSource: LoadSourceKind;
+  sessionLoadMs: number;
+}> {
   if (!manifest) throw new Error('models.json not loaded');
   const meta = manifest.models[modelKey];
   if (!meta) throw new Error(`Unknown model key in models.json: ${modelKey}`);
 
+  const tLoad0 = performance.now();
+
   if (cachedSession && cachedSessionKey === modelKey) {
-    return { session: cachedSession, meta, backend: modelKey.endsWith('fp16') && webGpuSupported ? 'webgpu/wasm' : 'wasm-simd' };
+    return {
+      session: cachedSession,
+      meta,
+      backend: modelKey.endsWith('fp16') && webGpuSupported ? 'webgpu' : 'wasm-simd',
+      loadSource: 'memory_session',
+      sessionLoadMs: Math.round(performance.now() - tLoad0),
+    };
   }
 
-  // Release previous model session cleanly before allocating a new one (mobile RAM guard)
   if (cachedSession) {
     try {
       await cachedSession.release();
@@ -293,7 +347,9 @@ async function getOrCreateSession(modelKey: string): Promise<{ session: ort.Infe
     cachedSessionKey = null;
   }
 
-  const modelBytes = await fetchModelWithCache(modelKey, meta);
+  const ortFromCache = await ensureProductionOrtWasmBinary();
+  const { bytes: modelBytes, fromCache: modelFromCache } = await fetchBinaryWithCache(modelKey, meta);
+
   post({
     type: 'download-progress',
     progress: {
@@ -340,7 +396,15 @@ async function getOrCreateSession(modelKey: string): Promise<{ session: ort.Infe
       phase: 'ready',
     },
   });
-  return { session, meta, backend: usedBackend };
+
+  const loadSource: LoadSourceKind = modelFromCache && ortFromCache ? 'cache_hit' : 'cdn_cold';
+  return {
+    session,
+    meta,
+    backend: usedBackend,
+    loadSource,
+    sessionLoadMs: Math.round(performance.now() - tLoad0),
+  };
 }
 
 function createEmptyKvFeed(numLayers: number, numKvHeads: number, headDim: number): Record<string, ort.Tensor> {
@@ -409,8 +473,9 @@ function slideWindowAfterHeader(seq: number[], maxCtx: number, barTokenIds: Set<
 }
 
 async function runHarmoniaGeneration(req: GenerateRequest): Promise<void> {
+  const tOverall0 = performance.now();
   const modelKey = req.precision === 'fp16' ? 'harmonia-fp16' : 'harmonia-int8';
-  const { session, meta, backend } = await getOrCreateSession(modelKey);
+  const { session, meta, backend, loadSource, sessionLoadMs } = await getOrCreateSession(modelKey);
   const kv = meta.kv_cache;
   const seed = req.seed ?? Date.now() % 1_000_000;
   const barId = harmonia_token_to_id('Bar')!;
@@ -421,7 +486,7 @@ async function runHarmoniaGeneration(req: GenerateRequest): Promise<void> {
   let prefixTokens: number[] = [];
   let samplerTargetBars = req.targetBars;
   let isFim = false;
-  let forcedChordBars: Array<{ barIdx: number; chordToken: string }> = [];
+  const forcedChordBars: Array<{ barIdx: number; chordToken: string }> = [];
 
   if (req.mode === 'chords_to_piano') {
     const headerPiece: PianoPiece = {
@@ -494,19 +559,18 @@ async function runHarmoniaGeneration(req: GenerateRequest): Promise<void> {
   }
   sampler.feed_prefix(Uint16Array.from(prefixTokens));
 
-  let seq = [...prefixTokens];
+  const seq = [...prefixTokens];
   let windowSeq = [...prefixTokens];
   const barSet = new Set([barId]);
   const maxNewTokens = Math.max(160, (isFim ? samplerTargetBars : req.targetBars) * 120);
 
   let kvFeed = createEmptyKvFeed(kv.num_layers, kv.num_kv_heads, kv.head_dim);
-  const tStart = performance.now();
+  const tInferStart = performance.now();
   let ttftMs = 0;
-  let decodeStart = tStart;
+  let decodeStart = tInferStart;
   let generated = 0;
 
   try {
-    // Prefill step
     const preIds = new ort.Tensor('int64', makeBigIntIds(windowSeq), [1, windowSeq.length]);
     const prePos = new ort.Tensor('int64', makeBigIntRange(0, windowSeq.length), [1, windowSeq.length]);
     const preOut = await session.run({ input_ids: preIds, position_ids: prePos, ...kvFeed });
@@ -526,7 +590,7 @@ async function runHarmoniaGeneration(req: GenerateRequest): Promise<void> {
     }
 
     let nextTok = sampler.step(lastLogits);
-    ttftMs = performance.now() - tStart;
+    ttftMs = performance.now() - tInferStart;
     decodeStart = performance.now();
     seq.push(nextTok);
     windowSeq.push(nextTok);
@@ -536,7 +600,6 @@ async function runHarmoniaGeneration(req: GenerateRequest): Promise<void> {
       if (abortRequested) break;
 
       if (windowSeq.length >= kv.max_context - 2) {
-        // Mobile / long-piece sliding-window KV reset
         windowSeq = slideWindowAfterHeader(windowSeq, kv.max_context, barSet);
         disposeKvFeed(kvFeed);
         const reEmpty = createEmptyKvFeed(kv.num_layers, kv.num_kv_heads, kv.head_dim);
@@ -592,15 +655,17 @@ async function runHarmoniaGeneration(req: GenerateRequest): Promise<void> {
             piano: fullPreview,
             telemetry: {
               ttftMs: Math.round(ttftMs),
+              sessionLoadMs,
               tokensGenerated: generated,
               tokPerSec: Number(((Math.max(0, generated - 1) * 1000) / elapsed).toFixed(1)),
               barsDone: sampler.bars_started(),
-              elapsedMs: Math.round(performance.now() - tStart),
+              elapsedMs: Math.round(performance.now() - tOverall0),
               backend,
+              loadSource,
             },
           });
         } catch {
-          // Wait for complete bar if mid-triplet edge
+          // wait for complete triplet
         }
       }
     }
@@ -611,19 +676,24 @@ async function runHarmoniaGeneration(req: GenerateRequest): Promise<void> {
     const decodedFinal = JSON.parse(decode_harmonia_json(Uint16Array.from(finalSeq))) as PianoPiece;
     const finalPiece = buildFinalPianoPiece(req, decodedFinal);
     const decMs = Math.max(1, performance.now() - decodeStart);
+    const summary = await getCacheSummary();
     post({
       type: 'complete',
       requestId: req.requestId,
       mode: req.mode,
       piano: finalPiece,
       aborted: abortRequested,
+      cachedModels: summary.keys,
+      cachedBytesTotal: summary.bytesTotal,
       telemetry: {
         ttftMs: Math.round(ttftMs),
+        sessionLoadMs,
         tokensGenerated: generated,
         tokPerSec: Number(((Math.max(0, generated - 1) * 1000) / decMs).toFixed(1)),
         barsDone: sampler.bars_started(),
-        elapsedMs: Math.round(performance.now() - tStart),
+        elapsedMs: Math.round(performance.now() - tOverall0),
         backend,
+        loadSource,
       },
     });
   } finally {
@@ -640,7 +710,6 @@ function buildFinalPianoPiece(req: GenerateRequest, decoded: PianoPiece): PianoP
     const suf = req.piano.bars.slice(e + 1);
     const expectedMid = e - s + 1;
     const mid = decoded.bars.slice(0, expectedMid);
-    // Preserve forced chord metadata on bar[0] if decoded bar lacked chord tag
     const mergedMid = mid.map((bar, idx) => ({
       chords: bar.chords.length > 0 ? bar.chords : req.piano.bars[s + idx]?.chords ?? [],
       notes: bar.notes,
@@ -682,8 +751,9 @@ function trimGrooveTailIfIncomplete(seq: number[], prefixLen: number): number[] 
 }
 
 async function runGrooveGeneration(req: GenerateRequest): Promise<void> {
+  const tOverall0 = performance.now();
   const modelKey = req.precision === 'fp16' && manifest?.models['groove-fp16'] ? 'groove-fp16' : 'groove-int8';
-  const { session, meta, backend } = await getOrCreateSession(modelKey);
+  const { session, meta, backend, loadSource, sessionLoadMs } = await getOrCreateSession(modelKey);
   const kv = meta.kv_cache;
   const seed = req.seed ?? Date.now() % 1_000_000;
   const targetBars = Math.max(1, Math.min(16, req.targetBars));
@@ -713,9 +783,9 @@ async function runGrooveGeneration(req: GenerateRequest): Promise<void> {
   const seq = [...headerTokens];
 
   let kvFeed = createEmptyKvFeed(kv.num_layers, kv.num_kv_heads, kv.head_dim);
-  const tStart = performance.now();
+  const tInferStart = performance.now();
   let ttftMs = 0;
-  let decodeStart = tStart;
+  let decodeStart = tInferStart;
   let generated = 0;
 
   try {
@@ -737,7 +807,7 @@ async function runGrooveGeneration(req: GenerateRequest): Promise<void> {
     }
 
     let nextTok = sampler.step(lastLogits);
-    ttftMs = performance.now() - tStart;
+    ttftMs = performance.now() - tInferStart;
     decodeStart = performance.now();
     seq.push(nextTok);
     generated = 1;
@@ -777,11 +847,13 @@ async function runGrooveGeneration(req: GenerateRequest): Promise<void> {
             drums,
             telemetry: {
               ttftMs: Math.round(ttftMs),
+              sessionLoadMs,
               tokensGenerated: generated,
               tokPerSec: Number(((Math.max(0, generated - 1) * 1000) / elapsed).toFixed(1)),
               barsDone: sampler.bars_started(),
-              elapsedMs: Math.round(performance.now() - tStart),
+              elapsedMs: Math.round(performance.now() - tOverall0),
               backend,
+              loadSource,
             },
           });
         } catch {
@@ -793,19 +865,24 @@ async function runGrooveGeneration(req: GenerateRequest): Promise<void> {
     const finalSeq = sampler.is_finished() ? seq : trimGrooveTailIfIncomplete(seq, headerTokens.length);
     const drumsFinal = JSON.parse(decode_groove_json(Uint16Array.from(finalSeq))) as DrumPiece;
     const decMs = Math.max(1, performance.now() - decodeStart);
+    const summary = await getCacheSummary();
     post({
       type: 'complete',
       requestId: req.requestId,
       mode: req.mode,
       drums: drumsFinal,
       aborted: abortRequested,
+      cachedModels: summary.keys,
+      cachedBytesTotal: summary.bytesTotal,
       telemetry: {
         ttftMs: Math.round(ttftMs),
+        sessionLoadMs,
         tokensGenerated: generated,
         tokPerSec: Number(((Math.max(0, generated - 1) * 1000) / decMs).toFixed(1)),
         barsDone: sampler.bars_started(),
-        elapsedMs: Math.round(performance.now() - tStart),
+        elapsedMs: Math.round(performance.now() - tOverall0),
         backend,
+        loadSource,
       },
     });
   } finally {
@@ -829,11 +906,19 @@ async function ensureInitialized(): Promise<void> {
     if (!vResp.ok) throw new Error(`Failed loading /vocab.json: HTTP ${vResp.status}`);
     vocabMeta = (await vResp.json()) as VocabJsonShape;
   }
-  ort.env.wasm.wasmPaths = new URL('/ort/', self.location.origin).href;
+
+  if (import.meta.env.DEV) {
+    ort.env.wasm.wasmPaths = new URL('/ort/', self.location.origin).href;
+  } else {
+    const jsepWasmUrl = manifest.ort_runtime?.jsep_wasm?.url ?? FALLBACK_ORT_JSEP_WASM_URL;
+    ort.env.wasm.wasmPaths = {
+      mjs: new URL('/ort/ort-wasm-simd-threaded.jsep.mjs', self.location.origin).href,
+      wasm: jsepWasmUrl,
+    } as unknown as string;
+  }
+
   ort.env.wasm.simd = true;
   ort.env.wasm.proxy = false;
-  // Nested Emscripten em-pthread sub-workers inside a module Web Worker deadlock in Chromium;
-  // keeping ORT WASM at 1 thread inside this dedicated Worker preserves 60 FPS UI & full SIMD.
   ort.env.wasm.numThreads = 1;
   webGpuSupported = await detectWebGpu();
 }
@@ -845,13 +930,14 @@ self.addEventListener('message', async (event: MessageEvent) => {
   try {
     if (type === 'init') {
       await ensureInitialized();
-      const cached = await listCachedModelKeys();
+      const summary = await getCacheSummary();
       post({
         type: 'ready',
         crossOriginIsolated: Boolean(self.crossOriginIsolated),
         wasmThreads: ort.env.wasm.numThreads ?? 1,
         webGpuAvailable: webGpuSupported,
-        cachedModels: cached,
+        cachedModels: summary.keys,
+        cachedBytesTotal: summary.bytesTotal,
         styles: vocabMeta?.groove.styles ?? [],
       });
       return;
@@ -868,25 +954,30 @@ self.addEventListener('message', async (event: MessageEvent) => {
         cachedSession = null;
         cachedSessionKey = null;
       }
+      ortWasmBinaryLoaded = false;
+      ort.env.wasm.wasmBinary = undefined;
       if (typeof caches !== 'undefined') {
         await caches.delete(MODEL_CACHE_NAME);
       }
-      post({ type: 'cache-cleared', cachedModels: await listCachedModelKeys() });
+      const summary = await getCacheSummary();
+      post({ type: 'cache-cleared', cachedModels: summary.keys, cachedBytesTotal: summary.bytesTotal });
       return;
     }
 
     if (type === 'preload') {
       await ensureInitialized();
       abortRequested = false;
+      await ensureProductionOrtWasmBinary();
       const precision = (data.precision as PrecisionBundle) ?? 'int8';
       const keys = precision === 'fp16' ? ['harmonia-fp16', 'groove-int8'] : ['harmonia-int8', 'groove-int8'];
       for (const k of keys) {
         if (manifest?.models[k]) {
-          await fetchModelWithCache(k, manifest.models[k]);
+          await fetchBinaryWithCache(k, manifest.models[k]);
         }
       }
       const rpcId = String(data.rpcId ?? '');
-      self.postMessage({ type: 'rpc-ok', rpcId, result: await listCachedModelKeys() });
+      const summary = await getCacheSummary();
+      self.postMessage({ type: 'rpc-ok', rpcId, result: summary });
       return;
     }
 

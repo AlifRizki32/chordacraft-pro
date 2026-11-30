@@ -13,6 +13,7 @@ export interface WorkerReadyInfo {
   wasmThreads: number;
   webGpuAvailable: boolean;
   cachedModels: string[];
+  cachedBytesTotal: number;
   styles: string[];
 }
 
@@ -29,7 +30,7 @@ export class AiWorkerClient {
   } | null = null;
 
   public onDownloadProgress?: (progress: DownloadProgress) => void;
-  public onCacheChanged?: (cachedModels: string[]) => void;
+  public onCacheChanged?: (cachedModels: string[], cachedBytesTotal: number) => void;
 
   constructor() {
     this.worker = new Worker(new URL('./aiWorker.ts', import.meta.url), { type: 'module' });
@@ -45,7 +46,7 @@ export class AiWorkerClient {
           return;
         }
         if (msg.type === 'cache-cleared') {
-          this.onCacheChanged?.(msg.cachedModels);
+          this.onCacheChanged?.(msg.cachedModels, msg.cachedBytesTotal);
           return;
         }
         if (msg.type === 'rpc-ok') {
@@ -71,6 +72,7 @@ export class AiWorkerClient {
           return;
         }
         if (msg.type === 'complete') {
+          this.onCacheChanged?.(msg.cachedModels, msg.cachedBytesTotal);
           if (this.activeGen && this.activeGen.requestId === msg.requestId) {
             const g = this.activeGen;
             this.activeGen = null;
@@ -122,9 +124,9 @@ export class AiWorkerClient {
     });
   }
 
-  async preload(precision: PrecisionBundle): Promise<string[]> {
+  async preload(precision: PrecisionBundle): Promise<{ keys: string[]; bytesTotal: number }> {
     await this.readyPromise;
-    return this.callRpc<string[]>('preload', { precision });
+    return this.callRpc<{ keys: string[]; bytesTotal: number }>('preload', { precision });
   }
 
   async clearCache(): Promise<void> {

@@ -6,6 +6,22 @@ import { fileURLToPath } from 'node:url';
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const webRoot = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(webRoot, '..');
+const MAX_CF_PAGES_BYTES = 25 * 1024 * 1024; // Strict 25 MiB Cloudflare Pages per-file limit
+
+function listFilesRecursive(dirPath, prefix = '') {
+  const entries = fs.readdirSync(dirPath, { withFileTypes: true });
+  const results = [];
+  for (const entry of entries) {
+    const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+    const full = path.join(dirPath, entry.name);
+    if (entry.isDirectory()) {
+      results.push(...listFilesRecursive(full, rel));
+    } else if (entry.isFile()) {
+      results.push({ rel, bytes: fs.statSync(full).size });
+    }
+  }
+  return results;
+}
 
 async function main() {
   // 1. Verify same-origin JSON copies match canonical sources
@@ -13,20 +29,59 @@ async function main() {
   const paperModels = JSON.parse(
     fs.readFileSync(path.join(repoRoot, 'docs', 'paper', '04_ablation_and_onnx', 'models.json'), 'utf8'),
   );
-  assert.deepEqual(pubModels, paperModels, 'web/public/models.json must match Stage 05 models.json');
+  assert.deepEqual(pubModels, paperModels, 'web/public/models.json must match Stage 05/06B models.json');
+  assert.ok(
+    pubModels.ort_runtime?.jsep_wasm?.url?.startsWith(
+      'https://huggingface.co/Jamaludinnnnm/chordacraft-onnx/resolve/main/ort/',
+    ),
+    'models.json must include Hugging Face CDN ort_runtime.jsep_wasm.url',
+  );
 
   const pubVocab = fs.readFileSync(path.join(webRoot, 'public', 'vocab.json'), 'utf8');
   const sharedVocab = fs.readFileSync(path.join(repoRoot, 'shared', 'vocab.json'), 'utf8');
   assert.equal(pubVocab, sharedVocab, 'web/public/vocab.json must match locked shared/vocab.json');
 
-  // 2. Verify COOP/COEP headers for Cloudflare Pages + ORT runtime presence
+  // 2. Verify COOP/COEP _headers + SPA _redirects + ORT glue-only public/ort
   const headersTxt = fs.readFileSync(path.join(webRoot, 'public', '_headers'), 'utf8');
   assert.match(headersTxt, /Cross-Origin-Opener-Policy:\s*same-origin/);
   assert.match(headersTxt, /Cross-Origin-Embedder-Policy:\s*credentialless/);
-  const ortFiles = fs.readdirSync(path.join(webRoot, 'public', 'ort'));
-  assert.ok(ortFiles.some((f) => f.endsWith('.wasm')), 'Missing ORT .wasm files in web/public/ort');
 
-  // 3. Verify aiWorker.ts matches exact tensor contract from models.json
+  const redirectsTxt = fs.readFileSync(path.join(webRoot, 'public', '_redirects'), 'utf8');
+  assert.match(redirectsTxt, /\/\*\s+\/index\.html\s+200/);
+
+  const ortFiles = fs.readdirSync(path.join(webRoot, 'public', 'ort'));
+  assert.ok(
+    ortFiles.includes('ort-wasm-simd-threaded.jsep.mjs'),
+    'Missing ort-wasm-simd-threaded.jsep.mjs in web/public/ort',
+  );
+  assert.ok(
+    !ortFiles.some((f) => f.endsWith('.wasm')),
+    'web/public/ort must NOT contain large .wasm binaries (must load from HF CDN in production)',
+  );
+
+  // 3. Verify Cloudflare Pages < 25 MiB per-file limit across web/dist/
+  const distDir = path.join(webRoot, 'dist');
+  assert.ok(fs.existsSync(distDir), 'web/dist/ does not exist — run npm run build before verify');
+  const distFiles = listFilesRecursive(distDir).sort((a, b) => b.bytes - a.bytes);
+  assert.ok(distFiles.some((f) => f.rel === 'index.html'), 'Missing dist/index.html');
+  assert.ok(distFiles.some((f) => f.rel === '_headers'), 'Missing dist/_headers');
+  assert.ok(distFiles.some((f) => f.rel === '_redirects'), 'Missing dist/_redirects');
+  assert.ok(
+    distFiles.some((f) => f.rel === 'ort/ort-wasm-simd-threaded.jsep.mjs'),
+    'Missing dist/ort/ort-wasm-simd-threaded.jsep.mjs',
+  );
+
+  const largest = distFiles[0];
+  console.log('[verify] Top 5 largest files in web/dist/:');
+  for (const item of distFiles.slice(0, 5)) {
+    console.log(`  - ${item.rel}: ${(item.bytes / (1024 * 1024)).toFixed(3)} MiB (${item.bytes} bytes)`);
+  }
+  assert.ok(
+    largest.bytes < MAX_CF_PAGES_BYTES,
+    `Cloudflare Pages 25 MiB limit violated by ${largest.rel} (${largest.bytes} bytes)`,
+  );
+
+  // 4. Verify aiWorker.ts matches exact tensor contract from models.json
   const workerSrc = fs.readFileSync(path.join(webRoot, 'src', 'workers', 'aiWorker.ts'), 'utf8');
   for (const needle of ['input_ids', 'position_ids', 'past_key_values.', 'present_key_values.', 'logits']) {
     assert.ok(workerSrc.includes(needle), `aiWorker.ts missing tensor contract token: ${needle}`);
@@ -34,7 +89,7 @@ async function main() {
   assert.ok(pubModels.models['harmonia-int8'].kv_cache.input_names.includes('past_key_values.7.value'));
   assert.ok(pubModels.models['groove-int8'].kv_cache.output_names.includes('present_key_values.3.value'));
 
-  // 4. Load & test compiled Rust WASM bundle cleanly inside Node WebAssembly
+  // 5. Load & test compiled Rust WASM bundle cleanly inside Node WebAssembly
   const wasmJsPath = path.join(webRoot, 'src', 'wasm', 'chordacraft_core.js');
   const wasmBinPath = path.join(webRoot, 'src', 'wasm', 'chordacraft_core_bg.wasm');
   assert.ok(fs.existsSync(wasmJsPath) && fs.existsSync(wasmBinPath), 'Missing compiled WASM bundle');
@@ -53,7 +108,7 @@ async function main() {
   const det = wasmMod.detect_chord_from_pitches(Uint8Array.from([48, 60, 64, 67]), Float32Array.from([2, 1, 1, 1]));
   assert.equal(det, 'Chord_C:maj');
 
-  // Test WasmGrammarSampler (Mode B forced chord + 100 steps)
+  // Test WasmGrammarSampler (Mode B forced chord + 80 steps)
   const gs = new wasmMod.WasmGrammarSampler(2, false, '4/4', 8, 1.8, 0.75, 0.9, 1.12, 42n);
   gs.add_forced_chord(0, 0, cMajId);
   gs.add_forced_chord(1, 0, cMajId);
@@ -93,9 +148,6 @@ async function main() {
     zeroG.fill(0);
     gSeq.push(ggs.step(zeroG));
   }
-  if (!ggs.is_finished()) {
-    // End gracefully in Node smoke if random zero-logits didn't hit EOS in 64 steps
-  }
   ggs.free();
 
   // Test humanized multitrack MIDI export
@@ -103,7 +155,7 @@ async function main() {
   const multiBytes = wasmMod.export_humanized_multitrack_midi_bytes(decodedPiano, undefined, 42n, 8.0);
   assert.equal(String.fromCharCode(...multiBytes.slice(0, 4)), 'MThd');
 
-  console.log('STAGE06A_WEB_INTEGRATION_VERIFIED_OK');
+  console.log('STAGE06B_WEB_PRODUCTION_VERIFIED_OK');
 }
 
 main().catch((err) => {

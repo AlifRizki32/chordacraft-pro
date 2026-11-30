@@ -1,6 +1,7 @@
 export type TimeSigStr = '4/4' | '3/4' | '6/8';
 export type AiMode = 'chords_to_piano' | 'continue' | 'infill' | 'add_groove';
 export type PrecisionBundle = 'int8' | 'fp16';
+export type LoadSourceKind = 'cache_hit' | 'cdn_cold' | 'memory_session';
 
 export interface HarmoniaHeader {
   task: 'Continue' | 'Fim';
@@ -105,6 +106,14 @@ export interface ModelArtifactMeta {
   kv_cache: ModelKvMeta;
 }
 
+export interface OrtRuntimeAssetMeta {
+  filename: string;
+  size_bytes: number;
+  size_mb: number;
+  sha256: string;
+  url: string;
+}
+
 export interface ModelsManifest {
   schema_version: string;
   release_version: string;
@@ -121,6 +130,11 @@ export interface ModelsManifest {
     size_bytes: number;
     sha256: string;
     url: string;
+  };
+  ort_runtime?: {
+    version: string;
+    jsep_wasm: OrtRuntimeAssetMeta;
+    wasm: OrtRuntimeAssetMeta;
   };
   models: Record<string, ModelArtifactMeta>;
 }
@@ -140,26 +154,28 @@ export interface GenerateRequest {
   precision: PrecisionBundle;
   piano: PianoPiece;
   drums: DrumPiece;
-  targetBars: number; // 4 or 8
-  density: number; // 1..4
-  temperature: number; // 0.50..1.10
+  targetBars: number;
+  density: number;
+  temperature: number;
   topP: number;
   repetitionPenalty: number;
   chordGuidanceLambda: number;
-  infillStartBar: number; // 0-based inclusive
-  infillEndBar: number; // 0-based inclusive
+  infillStartBar: number;
+  infillEndBar: number;
   grooveStyleIdx: number;
-  grooveFillBar: number; // -1 for none, else 0-based
+  grooveFillBar: number;
   seed?: number;
 }
 
 export interface GenerationTelemetry {
   ttftMs: number;
+  sessionLoadMs: number;
   tokensGenerated: number;
   tokPerSec: number;
   barsDone: number;
   elapsedMs: number;
   backend: string;
+  loadSource: LoadSourceKind;
 }
 
 export type WorkerOutboundMessage =
@@ -169,6 +185,7 @@ export type WorkerOutboundMessage =
       wasmThreads: number;
       webGpuAvailable: boolean;
       cachedModels: string[];
+      cachedBytesTotal: number;
       styles: string[];
     }
   | { type: 'download-progress'; progress: DownloadProgress }
@@ -188,6 +205,8 @@ export type WorkerOutboundMessage =
       drums?: DrumPiece;
       telemetry: GenerationTelemetry;
       aborted: boolean;
+      cachedModels: string[];
+      cachedBytesTotal: number;
     }
-  | { type: 'cache-cleared'; cachedModels: string[] }
+  | { type: 'cache-cleared'; cachedModels: string[]; cachedBytesTotal: number }
   | { type: 'error'; requestId?: string; message: string };

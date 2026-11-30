@@ -1,9 +1,11 @@
 import React, { useEffect, useRef } from 'react';
 import { Trash2, Volume2, VolumeX } from 'lucide-react';
 import { DRUM_LANES, groovePositionsPerBar } from '../data/presets';
+import { TranslationDict } from '../i18n/translations';
 import { DrumHit, DrumPiece, MixerState } from '../types/music';
 
 interface DrumGridCanvasProps {
+  t: TranslationDict;
   drums: DrumPiece;
   pxPerBar: number;
   mixer: MixerState;
@@ -22,6 +24,7 @@ const LANE_H = 18;
 const GUTTER_W = 58;
 
 export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
+  t,
   drums,
   pxPerBar,
   mixer,
@@ -110,7 +113,7 @@ export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
         <div className="flex flex-wrap items-center gap-4">
           {/* Piano Channel */}
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-sky-300">PIANO</span>
+            <span className="font-semibold text-sky-300">{t.pianoTrack}</span>
             <button
               type="button"
               onClick={() => onChangeMixer({ ...mixer, pianoMuted: !mixer.pianoMuted })}
@@ -147,7 +150,7 @@ export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
             <button
               type="button"
               onClick={onClearPiano}
-              title="Clear Piano Notes"
+              title={t.clearPianoTitle}
               className="rounded border border-slate-700 bg-[#192132] p-1 text-slate-400 hover:border-rose-500/60 hover:text-rose-300"
             >
               <Trash2 className="h-3 w-3" />
@@ -158,7 +161,7 @@ export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
 
           {/* Drums Channel */}
           <div className="flex items-center gap-2">
-            <span className="font-semibold text-pink-300">DRUMS</span>
+            <span className="font-semibold text-pink-300">{t.drumsTrack}</span>
             <button
               type="button"
               onClick={() => onChangeMixer({ ...mixer, drumsMuted: !mixer.drumsMuted })}
@@ -195,7 +198,7 @@ export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
             <button
               type="button"
               onClick={clearDrums}
-              title="Clear Drum Hits"
+              title={t.clearDrumsTitle}
               className="rounded border border-slate-700 bg-[#192132] p-1 text-slate-400 hover:border-rose-500/60 hover:text-rose-300"
             >
               <Trash2 className="h-3 w-3" />
@@ -203,8 +206,8 @@ export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
           </div>
         </div>
 
-        <span className="hidden text-[10px] text-slate-400 md:inline">
-          Click Piano Roll to add · Drag to move · Drag right edge to resize · Right-click/Del to erase
+        <span className="hidden text-[10px] text-slate-400 xl:inline">
+          {t.canvasHint}
         </span>
       </div>
 
@@ -240,7 +243,7 @@ export const DrumGridCanvas: React.FC<DrumGridCanvasProps> = ({
                         : 'bg-slate-800/80 text-slate-500 hover:text-slate-300'
                     }`}
                   >
-                    {bar.is_fill ? 'Bar_FILL' : 'Normal'}
+                    {bar.is_fill ? 'Bar_FILL' : t.normalBar}
                   </button>
                 </div>
               ))}

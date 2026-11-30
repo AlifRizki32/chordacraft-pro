@@ -1,8 +1,10 @@
 import React from 'react';
 import {
   Cpu,
+  Database,
   Drum,
   HardDriveDownload,
+  Info,
   Layers,
   Piano,
   Sparkles,
@@ -11,6 +13,7 @@ import {
   Wand2,
 } from 'lucide-react';
 import { GROOVE_STYLES } from '../data/presets';
+import { TranslationDict } from '../i18n/translations';
 import {
   AiMode,
   DownloadProgress,
@@ -19,6 +22,7 @@ import {
 } from '../types/music';
 
 interface AiControlPanelProps {
+  t: TranslationDict;
   mode: AiMode;
   precision: PrecisionBundle;
   targetBars: number;
@@ -32,6 +36,7 @@ interface AiControlPanelProps {
   grooveFillBar: number;
   isGenerating: boolean;
   cachedModels: string[];
+  cachedBytesTotal: number;
   webGpuAvailable: boolean;
   downloadProgress: DownloadProgress | null;
   telemetry: GenerationTelemetry | null;
@@ -52,14 +57,17 @@ interface AiControlPanelProps {
   onAutoDetectChords: () => void;
 }
 
-const MODE_TABS: Array<{ id: AiMode; label: string; desc: string; icon: React.ReactNode }> = [
-  { id: 'chords_to_piano', label: 'Chords → Piano', desc: 'Compose piano from chord track', icon: <Piano className="h-3.5 w-3.5" /> },
-  { id: 'continue', label: 'Continue', desc: 'Extend existing piano bars forward', icon: <Sparkles className="h-3.5 w-3.5" /> },
-  { id: 'infill', label: 'Infill (FIM)', desc: 'Bridge selected middle bars seamlessly', icon: <Layers className="h-3.5 w-3.5" /> },
-  { id: 'add_groove', label: 'Add Groove', desc: 'Generate synced 9-piece drums + fill', icon: <Drum className="h-3.5 w-3.5" /> },
-];
+const MODE_ICONS: Record<AiMode, React.ReactNode> = {
+  chords_to_piano: <Piano className="h-3.5 w-3.5 shrink-0" />,
+  continue: <Sparkles className="h-3.5 w-3.5 shrink-0" />,
+  infill: <Layers className="h-3.5 w-3.5 shrink-0" />,
+  add_groove: <Drum className="h-3.5 w-3.5 shrink-0" />,
+};
+
+const MODE_IDS: AiMode[] = ['chords_to_piano', 'continue', 'infill', 'add_groove'];
 
 export const AiControlPanel: React.FC<AiControlPanelProps> = ({
+  t,
   mode,
   precision,
   targetBars,
@@ -73,6 +81,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
   grooveFillBar,
   isGenerating,
   cachedModels,
+  cachedBytesTotal,
   webGpuAvailable,
   downloadProgress,
   telemetry,
@@ -95,22 +104,32 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
   const harmoniaKey = precision === 'fp16' ? 'harmonia-fp16' : 'harmonia-int8';
   const grooveKey = 'groove-int8';
   const bundleCached = cachedModels.includes(harmoniaKey) && cachedModels.includes(grooveKey);
+  const cacheMb = (cachedBytesTotal / (1024 * 1024)).toFixed(1);
+
+  const loadSourceLabel =
+    telemetry?.loadSource === 'cache_hit'
+      ? t.loadModeWarm
+      : telemetry?.loadSource === 'cdn_cold'
+        ? t.loadModeCold
+        : telemetry?.loadSource === 'memory_session'
+          ? t.loadModeMemory
+          : null;
 
   return (
-    <aside className="flex w-full shrink-0 flex-col gap-3 border-r border-slate-800 bg-[#111622] p-3 text-xs lg:w-[310px] lg:overflow-y-auto">
+    <aside className="flex max-h-[45vh] w-full shrink-0 flex-col gap-2.5 overflow-y-auto border-b border-slate-800 bg-[#111622] p-3 text-xs lg:max-h-none lg:w-[300px] lg:border-r lg:border-b-0">
       {/* Model Precision & Browser Cache API */}
       <div className="rounded-lg border border-slate-800 bg-[#161d2d] p-2.5">
-        <div className="mb-2 flex items-center justify-between">
+        <div className="mb-2 flex items-center justify-between gap-1">
           <div className="flex items-center gap-1.5 font-semibold text-slate-200">
             <Cpu className="h-3.5 w-3.5 text-sky-400" />
-            <span>AI Runtime & Cache</span>
+            <span>{t.runtimeTitle}</span>
           </div>
           <span
             className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
               bundleCached ? 'bg-emerald-500/15 text-emerald-300' : 'bg-slate-700/60 text-slate-300'
             }`}
           >
-            {bundleCached ? 'Cached Locally' : 'CDN Ready'}
+            {bundleCached ? t.cachedBadge : t.cdnBadge}
           </span>
         </div>
 
@@ -125,8 +144,8 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
                 : 'border-slate-700 bg-[#111622] text-slate-400 hover:border-slate-600'
             }`}
           >
-            <div className="font-semibold">INT8 Fast</div>
-            <div className="text-[10px] text-slate-400">31.2 MB · All Devices</div>
+            <div className="font-semibold">{t.int8Title}</div>
+            <div className="text-[10px] text-slate-400">{t.int8Sub}</div>
           </button>
 
           <button
@@ -139,11 +158,21 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
                 : 'border-slate-700 bg-[#111622] text-slate-400 hover:border-slate-600'
             }`}
           >
-            <div className="font-semibold">FP16 High</div>
+            <div className="font-semibold">{t.fp16Title}</div>
             <div className="text-[10px] text-slate-400">
-              54.4 MB · {webGpuAvailable ? 'WebGPU OK' : 'High-RAM WASM'}
+              {webGpuAvailable ? t.fp16WebGpu : t.fp16Wasm}
             </div>
           </button>
+        </div>
+
+        <div className="mt-2 flex items-center justify-between rounded bg-[#0d121d] px-2 py-1 text-[10px] text-slate-300">
+          <span className="flex items-center gap-1 text-slate-400">
+            <Database className="h-3 w-3 text-emerald-400" />
+            <span>{t.cacheUsedLabel}:</span>
+          </span>
+          <span className="font-mono-num font-semibold text-emerald-300" data-testid="cache-mb">
+            {cacheMb} MB
+          </span>
         </div>
 
         <div className="mt-2 flex items-center gap-1.5">
@@ -154,13 +183,14 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
             className="flex flex-1 items-center justify-center gap-1 rounded border border-slate-700 bg-[#111622] px-2 py-1 text-[11px] text-slate-200 hover:border-sky-500 disabled:opacity-45"
           >
             <HardDriveDownload className="h-3.5 w-3.5 text-sky-400" />
-            <span>{bundleCached ? 'Ready Offline' : 'Download & Cache'}</span>
+            <span>{bundleCached ? t.readyOffline : t.downloadAndCache}</span>
           </button>
           <button
             type="button"
+            data-testid="clear-cache-btn"
             disabled={isGenerating || cachedModels.length === 0}
             onClick={onClearCache}
-            title="Clear Cached ONNX Models"
+            title={t.clearCacheTitle}
             className="flex items-center justify-center rounded border border-slate-700 bg-[#111622] p-1 text-slate-400 hover:border-rose-500/60 hover:text-rose-300 disabled:opacity-40"
           >
             <Trash2 className="h-3.5 w-3.5" />
@@ -182,8 +212,8 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
                 style={{ width: `${downloadProgress.percent}%` }}
               />
             </div>
-            <div className="mt-1 text-[10px] capitalize text-slate-400">
-              {downloadProgress.phase.replace('_', ' ')}…
+            <div className="mt-1 text-[10px] text-slate-400">
+              {t.phases[downloadProgress.phase]}
             </div>
           </div>
         )}
@@ -191,31 +221,31 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
 
       {/* 4 AI Mode Selector */}
       <div className="rounded-lg border border-slate-800 bg-[#161d2d] p-2.5">
-        <div className="mb-2 font-semibold text-slate-200">AI Generation Mode</div>
+        <div className="mb-2 font-semibold text-slate-200">{t.aiModeHeader}</div>
         <div className="grid grid-cols-2 gap-1.5">
-          {MODE_TABS.map((t) => (
+          {MODE_IDS.map((mId) => (
             <button
-              key={t.id}
+              key={mId}
               type="button"
               disabled={isGenerating}
-              onClick={() => onChangeMode(t.id)}
+              onClick={() => onChangeMode(mId)}
               className={`flex items-center gap-1.5 rounded border px-2 py-1.5 text-left text-[11px] font-medium transition ${
-                mode === t.id
-                  ? t.id === 'add_groove'
+                mode === mId
+                  ? mId === 'add_groove'
                     ? 'border-pink-500 bg-pink-500/15 text-pink-200'
-                    : t.id === 'infill'
+                    : mId === 'infill'
                       ? 'border-amber-500 bg-amber-500/15 text-amber-200'
                       : 'border-sky-500 bg-sky-500/15 text-sky-100'
                   : 'border-slate-700 bg-[#111622] text-slate-400 hover:border-slate-600'
               }`}
             >
-              {t.icon}
-              <span className="truncate">{t.label}</span>
+              {MODE_ICONS[mId]}
+              <span className="truncate">{t.modes[mId].label}</span>
             </button>
           ))}
         </div>
-        <p className="mt-1.5 text-[11px] text-slate-400">
-          {MODE_TABS.find((t) => t.id === mode)?.desc}
+        <p className="mt-1.5 text-[11px] leading-snug text-slate-400">
+          {t.modes[mode].desc}
         </p>
 
         {/* Mode-specific Parameters */}
@@ -223,7 +253,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
           {mode !== 'infill' && (
             <div className="flex items-center justify-between">
               <span className="text-slate-300">
-                {mode === 'continue' ? 'Bars to Append' : 'Target Length'}
+                {mode === 'continue' ? t.barsToAppend : t.targetLength}
               </span>
               <div className="flex gap-1">
                 {[4, 8].map((n) => (
@@ -237,7 +267,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
                         : 'border-slate-700 bg-[#111622] text-slate-400'
                     }`}
                   >
-                    {n} Bars
+                    {n} {t.barsUnit}
                   </button>
                 ))}
               </div>
@@ -247,14 +277,14 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
           {mode === 'infill' && (
             <div className="flex flex-col gap-1.5 rounded border border-amber-500/30 bg-amber-500/5 p-2">
               <div className="flex items-center justify-between text-[11px] text-amber-200">
-                <span>Selected Infill Span</span>
+                <span>{t.infillSpan}</span>
                 <span className="font-mono-num font-semibold">
                   Bar {infillStartBar + 1} → Bar {infillEndBar + 1}
                 </span>
               </div>
               <div className="grid grid-cols-2 gap-1.5">
                 <label className="flex flex-col gap-0.5 text-[10px] text-slate-400">
-                  <span>Start Bar</span>
+                  <span>{t.startBar}</span>
                   <select
                     value={infillStartBar}
                     onChange={(e) => {
@@ -271,7 +301,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
                   </select>
                 </label>
                 <label className="flex flex-col gap-0.5 text-[10px] text-slate-400">
-                  <span>End Bar</span>
+                  <span>{t.endBar}</span>
                   <select
                     value={infillEndBar}
                     onChange={(e) => {
@@ -293,11 +323,14 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
 
           {mode !== 'add_groove' ? (
             <>
-              <div>
+              <div title={t.densityTooltip}>
                 <div className="mb-1 flex justify-between text-[11px]">
-                  <span className="text-slate-300">Note Density</span>
+                  <span className="flex items-center gap-1 text-slate-300">
+                    <span>{t.noteDensity}</span>
+                    <Info className="h-3 w-3 text-slate-500" />
+                  </span>
                   <span className="font-mono-num text-sky-300">
-                    {density} · {['Sparse', 'Balanced', 'Rich', 'Dense'][density - 1]}
+                    {density} · {t.densityLevels[density - 1]}
                   </span>
                 </div>
                 <input
@@ -312,9 +345,12 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
               </div>
 
               {(mode === 'chords_to_piano' || mode === 'infill') && (
-                <div>
+                <div title={t.chordGuidanceTooltip}>
                   <div className="mb-1 flex justify-between text-[11px]">
-                    <span className="text-slate-300">Chord Guidance (λ)</span>
+                    <span className="flex items-center gap-1 text-slate-300">
+                      <span>{t.chordGuidance}</span>
+                      <Info className="h-3 w-3 text-slate-500" />
+                    </span>
                     <span className="font-mono-num text-sky-300">{chordGuidanceLambda.toFixed(1)}</span>
                   </div>
                   <input
@@ -332,7 +368,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
           ) : (
             <>
               <label className="flex flex-col gap-1 text-[11px]">
-                <span className="text-slate-300">Groove Drum Style</span>
+                <span className="text-slate-300">{t.grooveStyle}</span>
                 <select
                   value={grooveStyleIdx}
                   onChange={(e) => onChangeGrooveStyle(Number(e.target.value))}
@@ -346,17 +382,20 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
                 </select>
               </label>
 
-              <label className="flex flex-col gap-1 text-[11px]">
-                <span className="text-slate-300">Drum Fill Bar (Bar_FILL)</span>
+              <label className="flex flex-col gap-1 text-[11px]" title={t.grooveFillTooltip}>
+                <span className="flex items-center gap-1 text-slate-300">
+                  <span>{t.grooveFillBar}</span>
+                  <Info className="h-3 w-3 text-slate-500" />
+                </span>
                 <select
                   value={grooveFillBar}
                   onChange={(e) => onChangeGrooveFillBar(Number(e.target.value))}
                   className="rounded border border-slate-700 bg-[#111622] px-2 py-1 text-xs text-slate-100"
                 >
-                  <option value={-1}>No Fill Bar</option>
+                  <option value={-1}>{t.noFillBar}</option>
                   {Array.from({ length: targetBars }, (_, i) => (
                     <option key={i} value={i}>
-                      Bar {i + 1} {i === targetBars - 1 ? '(Final Fill)' : ''}
+                      Bar {i + 1} {i === targetBars - 1 ? t.finalFillSuffix : ''}
                     </option>
                   ))}
                 </select>
@@ -364,9 +403,12 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
             </>
           )}
 
-          <div>
+          <div title={t.temperatureTooltip}>
             <div className="mb-1 flex justify-between text-[11px]">
-              <span className="text-slate-300">Temperature</span>
+              <span className="flex items-center gap-1 text-slate-300">
+                <span>{t.temperature}</span>
+                <Info className="h-3 w-3 text-slate-500" />
+              </span>
               <span className="font-mono-num text-sky-300">{temperature.toFixed(2)}</span>
             </div>
             <input
@@ -386,6 +428,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
           {!isGenerating ? (
             <button
               type="button"
+              data-testid="generate-btn"
               onClick={onGenerate}
               className={`flex w-full items-center justify-center gap-2 rounded-lg py-2.5 text-xs font-bold text-slate-950 shadow-md transition ${
                 mode === 'add_groove'
@@ -396,7 +439,9 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
               }`}
             >
               <Wand2 className="h-4 w-4" />
-              <span>Generate {MODE_TABS.find((t) => t.id === mode)?.label}</span>
+              <span>
+                {t.generateBtn} {t.modes[mode].label}
+              </span>
             </button>
           ) : (
             <button
@@ -405,7 +450,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-rose-500 py-2.5 text-xs font-bold text-white shadow-md hover:bg-rose-400"
             >
               <Square className="h-3.5 w-3.5" />
-              <span>Cancel Generation</span>
+              <span>{t.cancelBtn}</span>
             </button>
           )}
 
@@ -416,7 +461,7 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
             className="flex w-full items-center justify-center gap-1.5 rounded border border-slate-700 bg-[#111622] py-1.5 text-[11px] text-slate-300 hover:border-amber-500/60 hover:text-amber-200 disabled:opacity-40"
           >
             <Sparkles className="h-3.5 w-3.5 text-amber-400" />
-            <span>Auto-Detect Chords (Rust WASM)</span>
+            <span>{t.autoDetectChords}</span>
           </button>
         </div>
 
@@ -429,27 +474,41 @@ export const AiControlPanel: React.FC<AiControlPanelProps> = ({
 
       {/* Live Inference Telemetry */}
       <div className="rounded-lg border border-slate-800 bg-[#161d2d] p-2.5">
-        <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold text-slate-300">
-          <span>KV-Cache Telemetry</span>
+        <div className="mb-1.5 flex items-center justify-between gap-1 text-[11px] font-semibold text-slate-300">
+          <span>{t.telemetryTitle}</span>
           <span className="font-mono-num text-[10px] text-slate-400">
             {telemetry?.backend ?? (precision === 'fp16' ? 'fp16-ready' : 'int8-ready')}
           </span>
         </div>
+
+        {loadSourceLabel && (
+          <div
+            data-testid="load-source-badge"
+            className={`mb-1.5 rounded px-2 py-0.5 text-center text-[10px] font-semibold ${
+              telemetry?.loadSource === 'cdn_cold'
+                ? 'bg-amber-500/15 text-amber-300'
+                : 'bg-emerald-500/15 text-emerald-300'
+            }`}
+          >
+            {loadSourceLabel} ({telemetry?.sessionLoadMs ?? 0} ms)
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-1.5 font-mono-num text-[11px]">
           <div className="rounded bg-[#0d121d] px-2 py-1">
-            <div className="text-[10px] text-slate-500">TTFT</div>
+            <div className="text-[10px] text-slate-500">{t.ttft}</div>
             <div className="font-semibold text-sky-300">{telemetry ? `${telemetry.ttftMs} ms` : '—'}</div>
           </div>
           <div className="rounded bg-[#0d121d] px-2 py-1">
-            <div className="text-[10px] text-slate-500">Speed</div>
+            <div className="text-[10px] text-slate-500">{t.speed}</div>
             <div className="font-semibold text-emerald-300">{telemetry ? `${telemetry.tokPerSec} tok/s` : '—'}</div>
           </div>
           <div className="rounded bg-[#0d121d] px-2 py-1">
-            <div className="text-[10px] text-slate-500">Tokens</div>
+            <div className="text-[10px] text-slate-500">{t.tokens}</div>
             <div className="font-semibold text-slate-200">{telemetry ? telemetry.tokensGenerated : '—'}</div>
           </div>
           <div className="rounded bg-[#0d121d] px-2 py-1">
-            <div className="text-[10px] text-slate-500">Bars Done</div>
+            <div className="text-[10px] text-slate-500">{t.barsDone}</div>
             <div className="font-semibold text-amber-300">{telemetry ? telemetry.barsDone : '—'}</div>
           </div>
         </div>
