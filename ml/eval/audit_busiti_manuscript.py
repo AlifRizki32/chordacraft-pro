@@ -8,9 +8,82 @@ import shutil
 import zipfile
 from pathlib import Path
 import xml.etree.ElementTree as ET
+from lxml import etree as LET
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 PAPER_DIR = REPO_ROOT / "docs" / "paper"
+
+OOXML_NS_MAP = {
+    "w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main",
+    "m": "http://schemas.openxmlformats.org/officeDocument/2006/math",
+    "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships",
+    "wp": "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",
+    "a": "http://schemas.openxmlformats.org/drawingml/2006/main",
+    "pic": "http://schemas.openxmlformats.org/drawingml/2006/picture",
+    "mc": "http://schemas.openxmlformats.org/markup-compatibility/2006",
+    "w14": "http://schemas.microsoft.com/office/word/2010/wordml",
+    "w15": "http://schemas.microsoft.com/office/word/2012/wordml",
+    "wp14": "http://schemas.microsoft.com/office/word/2010/wordprocessingDrawing",
+    "o": "urn:schemas-microsoft-com:office:office",
+    "v": "urn:schemas-microsoft-com:vml",
+}
+
+PPR_ORDER = [
+    "pStyle", "keepNext", "keepLines", "pageBreakBefore", "framePr", "widowControl",
+    "numPr", "suppressLineNumbers", "pBdr", "shd", "tabs", "suppressAutoHyphens",
+    "kinsoku", "wordWrap", "overflowPunct", "topLinePunct", "autoSpaceDE", "autoSpaceDN",
+    "bidi", "adjustRightInd", "snapToGrid", "spacing", "ind", "contextualSpacing",
+    "mirrorIndents", "suppressOverlap", "jc", "textDirection", "textAlignment",
+    "textboxTightWrap", "outlineLvl", "divId", "cnfStyle", "rPr", "sectPr",
+]
+TBLPR_ORDER = [
+    "tblStyle", "tblpPr", "tblOverlap", "bidiVisual", "tblStyleRowBandSize",
+    "tblStyleColBandSize", "tblW", "jc", "tblCellSpacing", "tblInd", "tblBorders",
+    "shd", "tblLayout", "tblCellMar", "tblLook", "tblCaption", "tblDescription",
+]
+TCPR_ORDER = [
+    "cnfStyle", "tcW", "gridSpan", "hMerge", "vMerge", "tcBorders", "shd",
+    "noWrap", "tcMar", "textDirection", "tcFitText", "vAlign", "hideMark",
+]
+RPR_ORDER = [
+    "rStyle", "rFonts", "b", "bCs", "i", "iCs", "caps", "smallCaps", "strike",
+    "dstrike", "outline", "shadow", "emboss", "imprint", "noProof", "snapToGrid",
+    "vanish", "webHidden", "color", "spacing", "w", "kern", "position", "sz", "szCs",
+]
+
+
+def _insert_ordered(parent: LET._Element, child: LET._Element, order: list[str]) -> None:
+    """Insert `child` into `parent` respecting strict OOXML XSD child sequence order."""
+    local = child.tag.split("}")[-1]
+    target_rank = order.index(local) if local in order else len(order)
+    insert_idx = len(parent)
+    for idx, existing in enumerate(parent):
+        ex_local = existing.tag.split("}")[-1]
+        ex_rank = order.index(ex_local) if ex_local in order else len(order)
+        if ex_rank > target_rank:
+            insert_idx = idx
+            break
+    parent.insert(insert_idx, child)
+
+
+def _parse_ooxml_document(doc_xml: str) -> LET._Element:
+    """Parse word/document.xml via lxml and guarantee all mc:Ignorable prefixes are properly declared."""
+    parser = LET.XMLParser(remove_blank_text=False)
+    old_root = LET.fromstring(doc_xml.encode("utf-8"), parser=parser)
+    merged_ns = dict(OOXML_NS_MAP)
+    for k, v in (old_root.nsmap or {}).items():
+        if k and not k.startswith("ns"):
+            merged_ns[k] = v
+    new_root = LET.Element(old_root.tag, nsmap=merged_ns)
+    for k, v in old_root.attrib.items():
+        new_root.set(k, v)
+    for child in list(old_root):
+        new_root.append(child)
+    return new_root
+
+
+def _serialize_ooxml(root: LET._Element) -> str:
+    return LET.tostring(root, encoding="UTF-8", xml_declaration=True, standalone=True).decode("utf-8")
 
 SUSPECT_UNICODE_RANGES = [
     (0x00AD, 0x00AD, "SOFT HYPHEN"),
@@ -66,16 +139,8 @@ def _w(tag: str) -> str:
 
 
 def polish_busiti_data_tables(doc_xml: str) -> tuple[str, int]:
-    """Apply official BUSITI borders, #B4C6E7 blue headers, TNR 8.5pt, cantSplit & balanced widths to Tables 1-4."""
-    ET.register_namespace("w", W_NS)
-    ET.register_namespace("m", "http://schemas.openxmlformats.org/officeDocument/2006/math")
-    ET.register_namespace("r", "http://schemas.openxmlformats.org/officeDocument/2006/relationships")
-    ET.register_namespace("wp", "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing")
-    ET.register_namespace("a", "http://schemas.openxmlformats.org/drawingml/2006/main")
-    ET.register_namespace("pic", "http://schemas.openxmlformats.org/drawingml/2006/picture")
-    ET.register_namespace("w14", "http://schemas.microsoft.com/office/word/2010/wordml")
-
-    root = ET.fromstring(doc_xml)
+    """Apply official BUSITI borders, #B4C6E7 blue headers, TNR 8.5pt, cantSplit & balanced widths using strict OOXML order."""
+    root = _parse_ooxml_document(doc_xml)
     body = root.find(_w("body"))
     if body is None:
         return doc_xml, 0
@@ -102,117 +167,179 @@ def polish_busiti_data_tables(doc_xml: str) -> tuple[str, int]:
         else:
             widths = col_widths_map.get(ncols, [8789 // max(1, ncols)] * ncols)
 
-        # Configure tblPr (centered, exact width, crisp 0.5pt black borders, clean padding)
+        # Configure tblPr in strict OOXML XSD order
         tblPr = tbl.find(_w("tblPr"))
         if tblPr is None:
-            tblPr = ET.Element(_w("tblPr"))
+            tblPr = LET.Element(_w("tblPr"))
             tbl.insert(0, tblPr)
         for rm_tag in ("tblW", "jc", "tblBorders", "tblCellMar", "tblLayout"):
             existing = tblPr.find(_w(rm_tag))
             if existing is not None:
                 tblPr.remove(existing)
-        ET.SubElement(tblPr, _w("tblW"), {_w("w"): str(sum(widths)), _w("type"): "dxa"})
-        ET.SubElement(tblPr, _w("jc"), {_w("val"): "center"})
-        ET.SubElement(tblPr, _w("tblLayout"), {_w("type"): "fixed"})
-        bdr = ET.SubElement(tblPr, _w("tblBorders"))
+        _insert_ordered(tblPr, LET.Element(_w("tblW"), {_w("w"): str(sum(widths)), _w("type"): "dxa"}), TBLPR_ORDER)
+        _insert_ordered(tblPr, LET.Element(_w("jc"), {_w("val"): "center"}), TBLPR_ORDER)
+        bdr = LET.Element(_w("tblBorders"))
         for side in ("top", "left", "bottom", "right", "insideH", "insideV"):
-            ET.SubElement(bdr, _w(side), {_w("val"): "single", _w("sz"): "4", _w("space"): "0", _w("color"): "000000"})
-        mar = ET.SubElement(tblPr, _w("tblCellMar"))
-        for side, val in (("top", "42"), ("bottom", "42"), ("left", "72"), ("right", "72")):
-            ET.SubElement(mar, _w(side), {_w("w"): val, _w("type"): "dxa"})
+            LET.SubElement(bdr, _w(side), {_w("val"): "single", _w("sz"): "4", _w("space"): "0", _w("color"): "000000"})
+        _insert_ordered(tblPr, bdr, TBLPR_ORDER)
+        _insert_ordered(tblPr, LET.Element(_w("tblLayout"), {_w("type"): "fixed"}), TBLPR_ORDER)
+        mar = LET.Element(_w("tblCellMar"))
+        for side, val in (("top", "42"), ("left", "72"), ("bottom", "42"), ("right", "72")):
+            LET.SubElement(mar, _w(side), {_w("w"): val, _w("type"): "dxa"})
+        _insert_ordered(tblPr, mar, TBLPR_ORDER)
 
-        # Replace tblGrid
+        # Replace tblGrid right after tblPr
         old_grid = tbl.find(_w("tblGrid"))
         if old_grid is not None:
             tbl.remove(old_grid)
-        grid = ET.Element(_w("tblGrid"))
+        grid = LET.Element(_w("tblGrid"))
         for w_val in widths:
-            ET.SubElement(grid, _w("gridCol"), {_w("w"): str(w_val)})
+            LET.SubElement(grid, _w("gridCol"), {_w("w"): str(w_val)})
         tbl.insert(1, grid)
 
-        # Style rows and cells
+        # Style rows and cells in strict OOXML XSD order
         for r_idx, tr in enumerate(rows):
             trPr = tr.find(_w("trPr"))
             if trPr is None:
-                trPr = ET.Element(_w("trPr"))
+                trPr = LET.Element(_w("trPr"))
                 tr.insert(0, trPr)
             if trPr.find(_w("cantSplit")) is None:
-                ET.SubElement(trPr, _w("cantSplit"))
+                LET.SubElement(trPr, _w("cantSplit"))
             if r_idx == 0 and trPr.find(_w("tblHeader")) is None:
-                ET.SubElement(trPr, _w("tblHeader"))
+                LET.SubElement(trPr, _w("tblHeader"))
 
             for c_idx, tc in enumerate(tr.findall(_w("tc"))):
                 tcPr = tc.find(_w("tcPr"))
                 if tcPr is None:
-                    tcPr = ET.Element(_w("tcPr"))
+                    tcPr = LET.Element(_w("tcPr"))
                     tc.insert(0, tcPr)
                 for rm_tag in ("tcW", "shd", "vAlign"):
                     ex = tcPr.find(_w(rm_tag))
                     if ex is not None:
                         tcPr.remove(ex)
                 w_cell = widths[c_idx] if c_idx < len(widths) else 1200
-                ET.SubElement(tcPr, _w("tcW"), {_w("w"): str(w_cell), _w("type"): "dxa"})
-                ET.SubElement(tcPr, _w("vAlign"), {_w("val"): "center"})
+                _insert_ordered(tcPr, LET.Element(_w("tcW"), {_w("w"): str(w_cell), _w("type"): "dxa"}), TCPR_ORDER)
                 if r_idx == 0:
-                    ET.SubElement(tcPr, _w("shd"), {_w("val"): "clear", _w("color"): "auto", _w("fill"): "B4C6E7"})
+                    _insert_ordered(tcPr, LET.Element(_w("shd"), {_w("val"): "clear", _w("color"): "auto", _w("fill"): "B4C6E7"}), TCPR_ORDER)
                 elif r_idx % 2 == 0:
-                    ET.SubElement(tcPr, _w("shd"), {_w("val"): "clear", _w("color"): "auto", _w("fill"): "F4F7FC"})
+                    _insert_ordered(tcPr, LET.Element(_w("shd"), {_w("val"): "clear", _w("color"): "auto", _w("fill"): "F4F7FC"}), TCPR_ORDER)
+                _insert_ordered(tcPr, LET.Element(_w("vAlign"), {_w("val"): "center"}), TCPR_ORDER)
 
                 for p in tc.findall(_w("p")):
                     pPr = p.find(_w("pPr"))
                     if pPr is None:
-                        pPr = ET.Element(_w("pPr"))
+                        pPr = LET.Element(_w("pPr"))
                         p.insert(0, pPr)
                     for rm_tag in ("spacing", "ind", "jc"):
                         ex = pPr.find(_w(rm_tag))
                         if ex is not None:
                             pPr.remove(ex)
-                    ET.SubElement(pPr, _w("spacing"), {_w("before"): "0", _w("after"): "0", _w("line"): "220", _w("lineRule"): "auto"})
-                    ET.SubElement(pPr, _w("ind"), {_w("left"): "0", _w("right"): "0", _w("firstLine"): "0"})
+                    _insert_ordered(pPr, LET.Element(_w("spacing"), {_w("before"): "0", _w("after"): "0", _w("line"): "220", _w("lineRule"): "auto"}), PPR_ORDER)
+                    _insert_ordered(pPr, LET.Element(_w("ind"), {_w("left"): "0", _w("right"): "0", _w("firstLine"): "0"}), PPR_ORDER)
                     align = "center" if (r_idx == 0 or c_idx > 0) else "left"
-                    ET.SubElement(pPr, _w("jc"), {_w("val"): align})
+                    _insert_ordered(pPr, LET.Element(_w("jc"), {_w("val"): align}), PPR_ORDER)
 
                     for r in p.findall(_w("r")):
                         rPr = r.find(_w("rPr"))
                         if rPr is None:
-                            rPr = ET.Element(_w("rPr"))
+                            rPr = LET.Element(_w("rPr"))
                             r.insert(0, rPr)
                         for rm_tag in ("rFonts", "sz", "szCs", "b", "bCs", "color"):
                             ex = rPr.find(_w(rm_tag))
                             if ex is not None:
                                 rPr.remove(ex)
-                        ET.SubElement(
+                        _insert_ordered(
                             rPr,
-                            _w("rFonts"),
-                            {
-                                _w("ascii"): "Times New Roman",
-                                _w("hAnsi"): "Times New Roman",
-                                _w("cs"): "Times New Roman",
-                                _w("eastAsia"): "Times New Roman",
-                            },
+                            LET.Element(
+                                _w("rFonts"),
+                                {
+                                    _w("ascii"): "Times New Roman",
+                                    _w("hAnsi"): "Times New Roman",
+                                    _w("cs"): "Times New Roman",
+                                    _w("eastAsia"): "Times New Roman",
+                                },
+                            ),
+                            RPR_ORDER,
                         )
-                        ET.SubElement(rPr, _w("color"), {_w("val"): "000000"})
-                        ET.SubElement(rPr, _w("sz"), {_w("val"): "17"})
-                        ET.SubElement(rPr, _w("szCs"), {_w("val"): "17"})
                         if r_idx == 0:
-                            ET.SubElement(rPr, _w("b"))
-                            ET.SubElement(rPr, _w("bCs"))
+                            _insert_ordered(rPr, LET.Element(_w("b")), RPR_ORDER)
+                            _insert_ordered(rPr, LET.Element(_w("bCs")), RPR_ORDER)
+                        _insert_ordered(rPr, LET.Element(_w("color"), {_w("val"): "000000"}), RPR_ORDER)
+                        _insert_ordered(rPr, LET.Element(_w("sz"), {_w("val"): "17"}), RPR_ORDER)
+                        _insert_ordered(rPr, LET.Element(_w("szCs"), {_w("val"): "17"}), RPR_ORDER)
         styled += 1
 
-    return ET.tostring(root, encoding="unicode", xml_declaration=True), styled
+    return _serialize_ooxml(root), styled
+
+
+def sync_busiti_headings(doc_xml: str) -> tuple[str, int]:
+    """Bind Heading1/Heading2 natively to BUSITI template numId=6, strip stray ind/jc overrides, and keep figures with captions."""
+    root = _parse_ooxml_document(doc_xml)
+    body = root.find(_w("body"))
+    if body is None:
+        return doc_xml, 0
+
+    synced = 0
+    children = list(body)
+    for idx, p in enumerate(children):
+        if p.tag != _w("p"):
+            continue
+        pPr = p.find(_w("pPr"))
+        # 1. Sync Heading1 and Heading2 cleanly to BUSITI template numId=6 with zero stray ind/jc/tabs overrides
+        if pPr is not None:
+            pStyle = pPr.find(_w("pStyle"))
+            if pStyle is not None:
+                style_val = pStyle.attrib.get(_w("val"))
+                if style_val in ("Heading1", "Heading2"):
+                    ilvl_val = "0" if style_val == "Heading1" else "1"
+                    for rm_tag in ("numPr", "ind", "jc", "tabs"):
+                        old_el = pPr.find(_w(rm_tag))
+                        if old_el is not None:
+                            pPr.remove(old_el)
+                    np = LET.Element(_w("numPr"))
+                    LET.SubElement(np, _w("ilvl"), {_w("val"): ilvl_val})
+                    LET.SubElement(np, _w("numId"), {_w("val"): "6"})
+                    _insert_ordered(pPr, np, PPR_ORDER)
+                    synced += 1
+                    continue
+
+        # 2. Keep every figure image glued to its caption below (<w:keepNext/>) + slightly compact Fig 6 & Fig 7
+        #    so both Fig 6 + caption and Fig 7 + caption stay together cleanly on Page 9 without orphan captions.
+        if p.find(f".//{{{OOXML_NS_MAP['wp']}}}extent") is not None and idx + 1 < len(children):
+            next_el = children[idx + 1]
+            next_txt = "".join(next_el.itertext()).strip()
+            if next_txt.startswith("Gambar "):
+                if pPr is None:
+                    pPr = LET.Element(_w("pPr"))
+                    p.insert(0, pPr)
+                if pPr.find(_w("keepNext")) is None:
+                    _insert_ordered(pPr, LET.Element(_w("keepNext")), PPR_ORDER)
+                if next_txt.startswith("Gambar 6.") or next_txt.startswith("Gambar 7."):
+                    target_cx = 4_300_000
+                    for ext in p.findall(f".//{{{OOXML_NS_MAP['wp']}}}extent") + p.findall(f".//{{{OOXML_NS_MAP['a']}}}ext"):
+                        cx = ext.attrib.get("cx")
+                        cy = ext.attrib.get("cy")
+                        if cx and cy and int(cx) > target_cx:
+                            scale = target_cx / float(int(cx))
+                            ext.set("cx", str(target_cx))
+                            ext.set("cy", str(int(round(int(cy) * scale))))
+
+    return _serialize_ooxml(root), synced
 
 
 def clean_docx_layer_a(
     docx_path: Path,
     short_running_title: str | None = None,
     polish_tables: bool = False,
+    sync_headings: bool = False,
 ) -> dict[str, object]:
-    """Deterministically clean hidden Unicode characters, AI generator metadata, running footer, and BUSITI tables."""
+    """Deterministically clean hidden Unicode characters, AI generator metadata, running footer, headings, and BUSITI tables."""
     tmp_path = docx_path.with_suffix(".clean.tmp.docx")
     unicode_removed = 0
     metadata_cleaned = False
     footer_updated = False
     tables_styled = 0
+    headings_synced = 0
 
     with zipfile.ZipFile(docx_path, "r") as zin, zipfile.ZipFile(tmp_path, "w", zipfile.ZIP_DEFLATED) as zout:
         for item in zin.infolist():
@@ -221,8 +348,11 @@ def clean_docx_layer_a(
                 item.filename.startswith("word/") or item.filename.startswith("docProps/")
             ):
                 xml_str = data.decode("utf-8")
-                if polish_tables and item.filename == "word/document.xml":
-                    xml_str, tables_styled = polish_busiti_data_tables(xml_str)
+                if item.filename == "word/document.xml":
+                    if sync_headings:
+                        xml_str, headings_synced = sync_busiti_headings(xml_str)
+                    if polish_tables:
+                        xml_str, tables_styled = polish_busiti_data_tables(xml_str)
                 cleaned_str, rem = strip_suspect_unicode(xml_str)
                 unicode_removed += rem
 
@@ -247,6 +377,7 @@ def clean_docx_layer_a(
         "metadata_cleaned": metadata_cleaned,
         "footer_updated": footer_updated,
         "tables_styled": tables_styled,
+        "headings_synced": headings_synced,
     }
 
 
@@ -409,12 +540,13 @@ def main() -> None:
     parser.add_argument("--pages", type=int, default=None)
     parser.add_argument("--clean", action="store_true")
     parser.add_argument("--polish-tables", action="store_true")
+    parser.add_argument("--sync-headings", action="store_true")
     parser.add_argument("--running-title", type=str, default=None)
     args = parser.parse_args()
 
     out: dict[str, object] = {}
-    if args.clean or args.polish_tables:
-        out["layer_a_clean"] = clean_docx_layer_a(args.docx, args.running_title, args.polish_tables)
+    if args.clean or args.polish_tables or args.sync_headings:
+        out["layer_a_clean"] = clean_docx_layer_a(args.docx, args.running_title, args.polish_tables, args.sync_headings)
     out["audit"] = audit_manuscript(args.docx, args.bib, args.pages)
     print(json.dumps(out, indent=2, ensure_ascii=False))
 
