@@ -1,0 +1,49 @@
+{
+  "schema_version": "1.0.0",
+  "operation": "full_split_token_weighted_ppl",
+  "precision": "pytorch_fp32",
+  "cpu_threads": 4,
+  "dynamic_padding_equivalence_diff": 0.0,
+  "harmonia": {
+    "checkpoint": "raw_data/stage04_harmonia_out/harmonia_s3_out/best_ckpt",
+    "val": {
+      "num_sequences": 1394,
+      "total_target_tokens": 1232697,
+      "token_weighted_nll": 0.33814,
+      "token_weighted_ppl": 1.4023,
+      "elapsed_seconds": 1177.16,
+      "markov_4gram_ppl": 7.3502,
+      "ratio_vs_markov": 5.24
+    },
+    "test": {
+      "num_sequences": 1382,
+      "total_target_tokens": 1201261,
+      "token_weighted_nll": 0.33081,
+      "token_weighted_ppl": 1.3921,
+      "elapsed_seconds": 1129.56,
+      "markov_4gram_ppl": 7.2369,
+      "ratio_vs_markov": 5.2
+    }
+  },
+  "groove": {
+    "checkpoint": "raw_data/stage04a_groove_ckpt/groove_v1/best",
+    "val": {
+      "num_sequences": 238,
+      "total_target_tokens": 102942,
+      "token_weighted_nll": 1.60571,
+      "token_weighted_ppl": 4.9814,
+      "elapsed_seconds": 16.51,
+      "markov_4gram_ppl": 14.5844,
+      "ratio_vs_markov": 2.93
+    },
+    "test": {
+      "num_sequences": 202,
+      "total_target_tokens": 100635,
+      "token_weighted_nll": 1.62239,
+      "token_weighted_ppl": 5.0652,
+      "elapsed_seconds": 16.6,
+      "markov_4gram_ppl": 13.4941,
+      "ratio_vs_markov": 2.66
+    }
+  }
+}

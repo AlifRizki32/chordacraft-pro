@@ -138,6 +138,8 @@ def make_fig2_harmonia_curriculum() -> list[Path]:
     mk_nll = float(mk["harmonia"]["val_nll"])
     final_rep = json.loads((PAPER_DIR / "03_eval_reports/harmonia_final_audit_report.json").read_text(encoding="utf-8"))
     final_val_ppl = float(final_rep["metrics"]["val_ppl"])
+    full_ppl_path = PAPER_DIR / "03_eval_reports/full_split_ppl_report.json"
+    full_ppl = json.loads(full_ppl_path.read_text(encoding="utf-8")) if full_ppl_path.exists() else None
 
     s1 = _load_metrics_csv(PAPER_DIR / "02_training_logs/harmonia_s1_metrics.csv")
     s2 = _load_metrics_csv(PAPER_DIR / "02_training_logs/harmonia_s2_metrics.csv")
@@ -181,7 +183,19 @@ def make_fig2_harmonia_curriculum() -> list[Path]:
 
     # Panel B: Validation Perplexity
     ax2.plot(va_x, va_ppl, color=C_GREEN, marker="s", markersize=4.2, linewidth=2.0, label="Harmonia Val PPL (stage eval)")
-    ax2.scatter([b3], [final_val_ppl], color=C_BLUE, s=65, zorder=5, label=f"Stage 04D Eval Val PPL ({final_val_ppl:.4f}, 48 batches)")
+    if full_ppl is not None:
+        hv_ppl = float(full_ppl["harmonia"]["val"]["token_weighted_ppl"])
+        ht_ppl = float(full_ppl["harmonia"]["test"]["token_weighted_ppl"])
+        hv_n = int(full_ppl["harmonia"]["val"]["num_sequences"])
+        ht_n = int(full_ppl["harmonia"]["test"]["num_sequences"])
+        ratio = float(full_ppl["harmonia"]["val"]["ratio_vs_markov"])
+        ax2.scatter([b3], [hv_ppl], color=C_BLUE, s=70, zorder=5, label=f"Full-Split Val PPL ({hv_ppl:.4f}, n={hv_n:,})")
+        ann_txt = f"{ratio:.2f}× lower PPL\n(Full Val {hv_ppl:.4f}, Test {ht_ppl:.4f}, n={ht_n:,})"
+        ann_y = hv_ppl
+    else:
+        ax2.scatter([b3], [final_val_ppl], color=C_BLUE, s=65, zorder=5, label=f"Stage 04D Eval Val PPL ({final_val_ppl:.4f}, 48 batches)")
+        ann_txt = f"5.22× lower PPL\n({final_val_ppl:.3f} vs {mk_ppl:.2f})"
+        ann_y = final_val_ppl
     ax2.axhline(mk_ppl, color=C_RED, linestyle="--", linewidth=1.6, label=f"Markov 4-gram Baseline ({mk_ppl:.4f})")
     ax2.set_yscale("log")
     ax2.set_ylim(1.1, 10.5)
@@ -192,11 +206,11 @@ def make_fig2_harmonia_curriculum() -> list[Path]:
     ax2.legend(loc="center right")
 
     ax2.annotate(
-        f"5.22× lower PPL\n({final_val_ppl:.3f} vs {mk_ppl:.2f})",
-        xy=(b3, final_val_ppl),
-        xytext=(b1 * 0.85, 2.35),
+        ann_txt,
+        xy=(b3, ann_y),
+        xytext=(b1 * 0.65, 2.35),
         arrowprops={"arrowstyle": "->", "color": C_BLUE, "lw": 1.1},
-        fontsize=8.5,
+        fontsize=8.3,
         fontweight="bold",
         color=C_BLUE,
     )
@@ -385,6 +399,8 @@ def make_fig5_onnx_quantization_benchmark() -> list[Path]:
     bench = json.loads(bench_path.read_text(encoding="utf-8"))
     harm = bench["harmonia"]
     grv = bench["groove"]
+    grv_rust_path = PAPER_DIR / "04_ablation_and_onnx/groove_rust_8bar_benchmark.json"
+    grv_rust = json.loads(grv_rust_path.read_text(encoding="utf-8"))["groove"] if grv_rust_path.exists() else grv
 
     variants = ["pytorch_fp32", "onnx_fp32", "onnx_fp16", "onnx_int8"]
     v_labels = ["PyTorch\nFP32", "ONNX\nFP32", "ONNX\nFP16", "ONNX\nINT8"]
@@ -468,9 +484,10 @@ def make_fig5_onnx_quantization_benchmark() -> list[Path]:
 
     # (d) 8-Bar Autoregressive KV-Cache Speed (tok/s) + TTFT Annotation
     h_tps = [float(harm[k]["decode_tokens_per_sec"]) for k in variants]
-    g_tps = [float(grv[k]["decode_tokens_per_sec"]) for k in variants]
+    g_tps = [float(grv_rust[k]["decode_tokens_per_sec"]) for k in variants]
     b7 = ax_speed.bar(x - w / 2, h_tps, width=w, color=C_BLUE, edgecolor="#222222", linewidth=0.6, label="Harmonia + Rust Grammar (tok/s)")
-    b8 = ax_speed.bar(x + w / 2, g_tps, width=w, color=C_PURPLE, edgecolor="#222222", linewidth=0.6, label="Groove KV-Cache (360-tok cap, Python)")
+    g_label = "Groove + Rust Grammar (full 8-bar)" if grv_rust is not grv else "Groove KV-Cache (360-tok cap, Python)"
+    b8 = ax_speed.bar(x + w / 2, g_tps, width=w, color=C_PURPLE, edgecolor="#222222", linewidth=0.6, label=g_label)
     ax_speed.set_xticks(x, v_labels)
     ax_speed.set_ylabel("Decode Throughput (tokens / sec)")
     ax_speed.set_ylim(0, max(max(h_tps), max(g_tps)) * 1.28)
@@ -482,7 +499,7 @@ def make_fig5_onnx_quantization_benchmark() -> list[Path]:
         ax_speed.text(rect.get_x() + rect.get_width() / 2, val + 3.0, f"{val:.0f}\n({ttft:.0f}ms)", ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=C_BLUE)
     for idx, rect in enumerate(b8):
         val = rect.get_height()
-        ttft = float(grv[variants[idx]]["ttft_ms_mean"])
+        ttft = float(grv_rust[variants[idx]]["ttft_ms_mean"])
         ax_speed.text(rect.get_x() + rect.get_width() / 2, val + 3.0, f"{val:.0f}\n({ttft:.0f}ms)", ha="center", va="bottom", fontsize=7.5, fontweight="bold", color=C_PURPLE)
 
     fig.tight_layout()
@@ -492,6 +509,7 @@ def make_fig5_onnx_quantization_benchmark() -> list[Path]:
 def make_fig6_browser_edge_benchmark() -> list[Path]:
     web_bench_path = PAPER_DIR / "06_web_benchmark/browser_benchmark.json"
     native_bench_path = PAPER_DIR / "04_ablation_and_onnx/onnx_parity_benchmark.json"
+    groove_rust_path = PAPER_DIR / "04_ablation_and_onnx/groove_rust_8bar_benchmark.json"
     if not web_bench_path.exists() or not native_bench_path.exists():
         return []
 
@@ -501,7 +519,7 @@ def make_fig6_browser_edge_benchmark() -> list[Path]:
     desk = wb["scenarios"]["desktop_1x_wasm_simd"]
     mob = wb["scenarios"]["mobile_4x_throttled_wasm_simd"]
     nh = nb["harmonia"]["onnx_int8"]
-    ng = nb["groove"]["onnx_int8"]
+    ng = json.loads(groove_rust_path.read_text(encoding="utf-8"))["groove"]["onnx_int8"] if groove_rust_path.exists() else nb["groove"]["onnx_int8"]
 
     fig, axes = plt.subplots(2, 2, figsize=(13.4, 8.8))
     ax_tps, ax_ttft = axes[0, 0], axes[0, 1]
@@ -588,10 +606,12 @@ def make_fig6_browser_edge_benchmark() -> list[Path]:
         v = rect.get_height()
         lbl = f"{v:.2f}s" if v >= 0.05 else "<0.01s"
         ax_load.text(rect.get_x() + rect.get_width() / 2, v + max(h_load_s) * 0.02, lbl, ha="center", va="bottom", fontsize=8.0, fontweight="bold", color=C_ORANGE)
+    h_cold_warm_ratio = h_load_s[0] / max(1e-6, h_load_s[1])
+    mob_swap_s = float(mob["groove_int8_warm_4bar"]["session_load_ms"]) / 1000.0
     ax_load.text(
         0.98,
         0.58,
-        "Harmonia Cold→Warm: 5.77× faster\nGroove Warm Reload (1.81s) re-inits ORT;\nhot-worker Cache swap = 0.35s (Mobile 2B)",
+        f"Harmonia Cold→Warm: {h_cold_warm_ratio:.2f}× faster\nGroove Warm Reload ({g_load_s[1]:.2f}s) re-inits ORT;\nhot-worker Cache swap = {mob_swap_s:.2f}s (Mobile 2B)",
         transform=ax_load.transAxes,
         ha="right",
         va="center",
@@ -628,10 +648,11 @@ def make_fig6_browser_edge_benchmark() -> list[Path]:
 
     desk_heap = (desk.get("memory") or {}).get("used_js_heap_mb", "N/A")
     cache_mb = wb["environment"].get("cached_bundle_mb", 0)
+    max_dist_mib = wb["environment"].get("max_dist_file_mib", 0.377)
     ax_wall.text(
         0.98,
         0.95,
-        f"JS Heap Used: {desk_heap} MiB\nCache API Bundle: {cache_mb} MiB\nMax Static Asset (06B): 0.54 MiB\n*CDP 4× throttles UI thread only",
+        f"JS Heap Used: {desk_heap} MiB\nCache API Bundle: {cache_mb} MiB\nMax Static Asset: {max_dist_mib:.3f} MiB\n*CDP 4× throttles UI thread only",
         transform=ax_wall.transAxes,
         ha="right",
         va="top",

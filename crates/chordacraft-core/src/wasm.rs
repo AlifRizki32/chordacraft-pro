@@ -9,6 +9,7 @@ use crate::midi::{
     midi_bytes_to_piano_piece, piano_piece_to_humanized_midi_bytes, piano_piece_to_midi_bytes,
     project_to_humanized_multitrack_midi, project_to_multitrack_midi,
 };
+use crate::ngram::extract_4bar_ngram_hashes;
 use crate::sampler::{Sampler, SamplerConfig};
 use crate::vocab::{vocab, GrooveToken, HarmoniaToken, TimeSig};
 use std::collections::HashMap;
@@ -158,6 +159,11 @@ pub fn import_piano_midi_json(midi_bytes: &[u8]) -> Result<String, JsValue> {
     let piece =
         midi_bytes_to_piano_piece(midi_bytes).map_err(|e| JsValue::from_str(&e.to_string()))?;
     serde_json::to_string(&piece).map_err(|e| JsValue::from_str(&e.to_string()))
+}
+
+#[wasm_bindgen]
+pub fn compute_4bar_ngram_hashes(tokens: &[u16]) -> Vec<u64> {
+    extract_4bar_ngram_hashes(tokens)
 }
 
 #[wasm_bindgen]

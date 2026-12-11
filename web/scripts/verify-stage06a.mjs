@@ -155,6 +155,34 @@ async function main() {
   const multiBytes = wasmMod.export_humanized_multitrack_midi_bytes(decodedPiano, undefined, 42n, 8.0);
   assert.equal(String.fromCharCode(...multiBytes.slice(0, 4)), 'MThd');
 
+  // 6. Verify ALL 200/200 golden vectors directly inside compiled Node/WASM
+  const goldenPath = path.join(repoRoot, 'shared', 'golden', 'golden_vectors.json');
+  const goldenRaw = fs.readFileSync(goldenPath, 'utf8');
+  // Preserve 64-bit u64 hash fidelity beyond IEEE-754 MAX_SAFE_INTEGER by quoting integers inside ngram_4bar_hashes arrays
+  const goldenSafe = goldenRaw.replace(
+    /"ngram_4bar_hashes"\s*:\s*\[([^\]]*)\]/g,
+    (_, body) => `"ngram_4bar_hashes":[${body.replace(/\b(\d+)\b/g, '"$1"')}]`,
+  );
+  const golden = JSON.parse(goldenSafe);
+  assert.equal(golden.harmonia.length, 150, 'Expected 150 Harmonia golden vectors');
+  assert.equal(golden.groove.length, 50, 'Expected 50 Groove golden vectors');
+
+  for (let i = 0; i < golden.harmonia.length; i += 1) {
+    const hv = golden.harmonia[i];
+    const enc = wasmMod.encode_harmonia_json(JSON.stringify(hv.piece));
+    assert.deepEqual(Array.from(enc), hv.tokens, `WASM Harmonia encode mismatch at idx ${i}`);
+    const tr = wasmMod.transpose_tokens(enc, hv.shift, false);
+    assert.deepEqual(Array.from(tr), hv.transposed_tokens, `WASM Harmonia transpose mismatch at idx ${i}`);
+    const hashes = Array.from(wasmMod.compute_4bar_ngram_hashes(enc), (x) => x.toString());
+    assert.deepEqual(hashes, hv.ngram_4bar_hashes, `WASM Harmonia 4-bar u64 hash mismatch at idx ${i}`);
+  }
+  for (let i = 0; i < golden.groove.length; i += 1) {
+    const gv = golden.groove[i];
+    const gEnc = wasmMod.encode_groove_json(JSON.stringify(gv.piece));
+    assert.deepEqual(Array.from(gEnc), gv.tokens, `WASM Groove encode mismatch at idx ${i}`);
+  }
+  console.log('[verify] 200/200 golden vectors verified inside Node/WASM (150 Harmonia encode+transpose+u64-hashes + 50 Groove encode)');
+
   console.log('STAGE06B_WEB_PRODUCTION_VERIFIED_OK');
 }
 

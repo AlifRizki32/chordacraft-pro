@@ -279,10 +279,22 @@ async function main() {
       assert.equal(consoleErrors.length, 0, `Expected 0 console errors, got: ${consoleErrors.join(' | ')}`);
       assert.equal(pageErrors.length, 0, `Expected 0 page errors, got: ${pageErrors.join(' | ')}`);
 
+      let maxDistBytes = 0;
+      const walkDistMax = (dir) => {
+        for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+          const full = path.join(dir, entry.name);
+          if (entry.isDirectory()) walkDistMax(full);
+          else maxDistBytes = Math.max(maxDistBytes, fs.statSync(full).size);
+        }
+      };
+      walkDistMax(path.join(webRoot, 'dist'));
+
       const report = {
-        benchmark_version: '1.0.0',
+        benchmark_version: '1.1.0',
         generated_at_utc: new Date().toISOString(),
         environment: {
+          ui_theme: 'Vintage Vinyl, Mother-of-Pearl & Machined Brass',
+          max_dist_file_mib: Number((maxDistBytes / (1024 * 1024)).toFixed(3)),
           os: `${os.platform()} ${os.release()} (${os.arch()})`,
           cpu_model: os.cpus()[0]?.model ?? 'unknown',
           logical_cores: hwConcurrency || os.cpus().length,

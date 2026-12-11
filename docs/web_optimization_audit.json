@@ -1,5 +1,5 @@
 {
-  "generated_at_utc": "2026-12-11T17:27:05.161Z",
+  "generated_at_utc": "2026-12-11T19:59:30.776Z",
   "theme": "Vintage Vinyl, Mother-of-Pearl & Machined Brass",
   "zero_feature_loss_verified": true,
   "console_errors": 0,
@@ -7,19 +7,19 @@
   "lazy_audio_chunk_skipped_on_boot": true,
   "dist_assets_top10": [
     {
-      "file": "assets/aiWorker-CuWf6IW_.js",
+      "file": "assets/aiWorker-OZUYr2nD.js",
       "bytes": 395445,
       "kb": 386.18
     },
     {
-      "file": "assets/chordacraft_core_bg-BiAbGHSn.wasm",
-      "bytes": 364956,
-      "kb": 356.4
+      "file": "assets/chordacraft_core_bg-DIEC6tVC.wasm",
+      "bytes": 367066,
+      "kb": 358.46
     },
     {
-      "file": "assets/index-CLJ7y2dO.js",
-      "bytes": 291095,
-      "kb": 284.27
+      "file": "assets/index-DlysEPuV.js",
+      "bytes": 291101,
+      "kb": 284.28
     },
     {
       "file": "assets/vendor-tone-CkEiLv6p.js",
@@ -32,9 +32,9 @@
       "kb": 46.14
     },
     {
-      "file": "assets/index-DfsRljAV.css",
-      "bytes": 43478,
-      "kb": 42.46
+      "file": "assets/index-AyDlchFS.css",
+      "bytes": 43457,
+      "kb": 42.44
     },
     {
       "file": "ort/ort-wasm-simd-threaded.mjs",
@@ -60,53 +60,53 @@
   "max_dist_file_mib": 0.377,
   "desktop_1440_1x_cpu": {
     "boot": {
-      "domNodes": 1171,
-      "usedJsHeapMb": 2.9,
-      "totalJsHeapMb": 5.56,
-      "domContentLoadedMs": 507,
-      "fcpMs": 2376
+      "domNodes": 1176,
+      "usedJsHeapMb": 2.93,
+      "totalJsHeapMb": 5.81,
+      "domContentLoadedMs": 431,
+      "fcpMs": 2173
     },
     "playback": {
       "framesMeasured": 144,
       "avgFps": 60,
       "avgFrameMs": 16.66,
-      "p95FrameMs": 17.42,
+      "p95FrameMs": 17.13,
       "canvasRedrawsDuringPlayback": 0
     },
     "harmonia_int8_4bar": {
-      "ttftMs": 215,
-      "sessionLoadMs": 14167,
+      "ttftMs": 330,
+      "sessionLoadMs": 12607,
       "tokensGenerated": 121,
-      "tokPerSec": 38.4,
+      "tokPerSec": 30.5,
       "barsDone": 4,
-      "elapsedMs": 17525,
+      "elapsedMs": 16884,
       "backend": "wasm-simd",
       "loadSource": "cdn_cold"
     },
     "groove_int8_4bar": {
-      "ttftMs": 10,
-      "sessionLoadMs": 1402,
+      "ttftMs": 9,
+      "sessionLoadMs": 1328,
       "tokensGenerated": 157,
-      "tokPerSec": 159.4,
+      "tokPerSec": 147.1,
       "barsDone": 4,
-      "elapsedMs": 2394,
+      "elapsedMs": 2406,
       "backend": "wasm-simd",
       "loadSource": "cdn_cold"
     }
   },
   "mobile_390_4x_cpu_throttled": {
     "boot": {
-      "domNodes": 1171,
-      "usedJsHeapMb": 14.19,
-      "totalJsHeapMb": 25.21,
-      "domContentLoadedMs": 106,
-      "fcpMs": 426
+      "domNodes": 1176,
+      "usedJsHeapMb": 18.23,
+      "totalJsHeapMb": 28.21,
+      "domContentLoadedMs": 136,
+      "fcpMs": 427
     },
     "playback": {
-      "framesMeasured": 108,
-      "avgFps": 47.3,
-      "avgFrameMs": 21.14,
-      "p95FrameMs": 33.7,
+      "framesMeasured": 119,
+      "avgFps": 54.5,
+      "avgFrameMs": 18.34,
+      "p95FrameMs": 33.18,
       "canvasRedrawsDuringPlayback": 0
     },
     "horizontal_overflow": false

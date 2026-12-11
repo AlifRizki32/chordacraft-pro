@@ -1,0 +1,107 @@
+{
+  "schema_version": "1.0.0",
+  "operation": "groove_8bar_rust_pygroovesampler_benchmark",
+  "ort_version": "1.31.1",
+  "cpu_threads_used": 4,
+  "max_new_tokens_cap": 1024,
+  "prompts": [
+    {
+      "style": "Style_pop",
+      "seed": 100
+    },
+    {
+      "style": "Style_rock",
+      "seed": 101
+    },
+    {
+      "style": "Style_jazz",
+      "seed": 102
+    },
+    {
+      "style": "Style_funk",
+      "seed": 103
+    },
+    {
+      "style": "Style_pop",
+      "seed": 104
+    }
+  ],
+  "groove": {
+    "pytorch_fp32": {
+      "variant": "pytorch_fp32",
+      "filename": "model.safetensors",
+      "size_bytes": 13059064,
+      "size_mib": 12.454,
+      "num_runs": 5,
+      "sampler": "Rust PyGrooveSampler (target_bars=8, fill_bar=7, T=0.80, top_p=0.92, uncapped max_new_tokens=1024)",
+      "completed_8bar_pct": 100.0,
+      "fill_bar_last_pct": 100.0,
+      "midi_valid_pct": 100.0,
+      "avg_generated_tokens_8bar": 574.8,
+      "min_generated_tokens": 450,
+      "max_generated_tokens": 651,
+      "ttft_ms_mean": 10.36,
+      "ttft_ms_p50": 10.76,
+      "decode_tokens_per_sec": 109.38,
+      "total_wall_sec_mean": 5.29,
+      "speedup_vs_pytorch_fp32": 1.0
+    },
+    "onnx_fp32": {
+      "variant": "onnx_fp32",
+      "filename": "groove-fp32.onnx",
+      "size_bytes": 13823617,
+      "size_mib": 13.183,
+      "num_runs": 5,
+      "sampler": "Rust PyGrooveSampler (target_bars=8, fill_bar=7, T=0.80, top_p=0.92, uncapped max_new_tokens=1024)",
+      "completed_8bar_pct": 100.0,
+      "fill_bar_last_pct": 100.0,
+      "midi_valid_pct": 100.0,
+      "avg_generated_tokens_8bar": 574.8,
+      "min_generated_tokens": 450,
+      "max_generated_tokens": 651,
+      "ttft_ms_mean": 3.46,
+      "ttft_ms_p50": 3.15,
+      "decode_tokens_per_sec": 262.51,
+      "total_wall_sec_mean": 2.234,
+      "speedup_vs_pytorch_fp32": 2.4
+    },
+    "onnx_fp16": {
+      "variant": "onnx_fp16",
+      "filename": "groove-fp16.onnx",
+      "size_bytes": 6978251,
+      "size_mib": 6.655,
+      "num_runs": 5,
+      "sampler": "Rust PyGrooveSampler (target_bars=8, fill_bar=7, T=0.80, top_p=0.92, uncapped max_new_tokens=1024)",
+      "completed_8bar_pct": 100.0,
+      "fill_bar_last_pct": 100.0,
+      "midi_valid_pct": 100.0,
+      "avg_generated_tokens_8bar": 541.4,
+      "min_generated_tokens": 469,
+      "max_generated_tokens": 627,
+      "ttft_ms_mean": 3.21,
+      "ttft_ms_p50": 3.2,
+      "decode_tokens_per_sec": 199.69,
+      "total_wall_sec_mean": 2.718,
+      "speedup_vs_pytorch_fp32": 1.83
+    },
+    "onnx_int8": {
+      "variant": "onnx_int8",
+      "filename": "groove-int8.onnx",
+      "size_bytes": 4208417,
+      "size_mib": 4.013,
+      "num_runs": 5,
+      "sampler": "Rust PyGrooveSampler (target_bars=8, fill_bar=7, T=0.80, top_p=0.92, uncapped max_new_tokens=1024)",
+      "completed_8bar_pct": 100.0,
+      "fill_bar_last_pct": 100.0,
+      "midi_valid_pct": 100.0,
+      "avg_generated_tokens_8bar": 527.6,
+      "min_generated_tokens": 430,
+      "max_generated_tokens": 669,
+      "ttft_ms_mean": 2.39,
+      "ttft_ms_p50": 2.16,
+      "decode_tokens_per_sec": 338.45,
+      "total_wall_sec_mean": 1.6,
+      "speedup_vs_pytorch_fp32": 3.09
+    }
+  }
+}

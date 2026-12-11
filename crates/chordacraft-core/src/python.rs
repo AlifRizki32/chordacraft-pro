@@ -3,13 +3,14 @@ use crate::codec::{
     transpose_harmonia_tokens, DrumPiece, OutOfRangePolicy, PianoPiece,
 };
 use crate::grammar::{DecodePhase, GrammarConfig, GrammarEngine};
+use crate::groove_grammar::{GrooveGrammarConfig, GrooveGrammarEngine, GroovePhase};
 use crate::midi::{
     midi_bytes_to_piano_piece, piano_piece_to_humanized_midi_bytes, piano_piece_to_midi_bytes,
     project_to_multitrack_midi,
 };
 use crate::ngram::extract_4bar_ngram_hashes;
 use crate::sampler::{Sampler, SamplerConfig};
-use crate::vocab::{vocab, HarmoniaToken, TimeSig};
+use crate::vocab::{vocab, GrooveToken, HarmoniaToken, TimeSig};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use std::collections::HashMap;
@@ -252,6 +253,96 @@ impl PyGrammarSampler {
     }
 }
 
+#[pyclass]
+pub struct PyGrooveSampler {
+    engine: GrooveGrammarEngine,
+    sampler: Sampler,
+    recent_drums: Vec<u16>,
+}
+
+#[pymethods]
+impl PyGrooveSampler {
+    #[new]
+    #[pyo3(signature = (
+        target_bars=8,
+        fill_bar=7,
+        time_sig_str="4/4",
+        max_hits_per_pos=5,
+        temperature=0.80,
+        top_p=0.92,
+        seed=42
+    ))]
+    #[allow(clippy::too_many_arguments)]
+    fn new(
+        target_bars: usize,
+        fill_bar: i32,
+        time_sig_str: &str,
+        max_hits_per_pos: u8,
+        temperature: f32,
+        top_p: f32,
+        seed: u64,
+    ) -> Self {
+        let cfg = GrooveGrammarConfig {
+            target_bars,
+            fill_bar: if fill_bar >= 0 { Some(fill_bar as usize) } else { None },
+            time_sig: TimeSig::from_str(time_sig_str).unwrap_or(TimeSig::FourFour),
+            max_hits_per_pos,
+        };
+        let scfg = SamplerConfig {
+            temperature,
+            top_p,
+            repetition_penalty: 1.0,
+            seed,
+        };
+        Self {
+            engine: GrooveGrammarEngine::new(cfg),
+            sampler: Sampler::new(scfg),
+            recent_drums: Vec::new(),
+        }
+    }
+
+    fn feed_prefix(&mut self, tokens: Vec<u16>) -> usize {
+        let bars = self.engine.sync_from_prefix(&tokens);
+        let gv = &vocab().groove;
+        for &tok in &tokens {
+            if matches!(gv.parse(tok), Some(GrooveToken::Drum(_))) {
+                self.recent_drums.push(tok);
+                if self.recent_drums.len() > 16 {
+                    self.recent_drums.remove(0);
+                }
+            }
+        }
+        bars
+    }
+
+    fn step(&mut self, mut logits: Vec<f32>) -> PyResult<u16> {
+        self.engine.apply_mask(&mut logits);
+        let tok = self
+            .sampler
+            .sample(&mut logits, &self.recent_drums)
+            .ok_or_else(|| PyValueError::new_err("no legal groove token left to sample"))?;
+        self.engine
+            .advance(tok)
+            .map_err(|e| PyValueError::new_err(e.to_string()))?;
+        let gv = &vocab().groove;
+        if matches!(gv.parse(tok), Some(GrooveToken::Drum(_))) {
+            self.recent_drums.push(tok);
+            if self.recent_drums.len() > 16 {
+                self.recent_drums.remove(0);
+            }
+        }
+        Ok(tok)
+    }
+
+    fn is_finished(&self) -> bool {
+        self.engine.phase == GroovePhase::Finished
+    }
+
+    fn bars_started(&self) -> usize {
+        self.engine.bars_started
+    }
+}
+
 #[pymodule]
 fn chordacraft_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(harmonia_vocab_size, m)?)?;
@@ -275,5 +366,6 @@ fn chordacraft_core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(groove_tokens_to_midi_bytes, m)?)?;
     m.add_function(wrap_pyfunction!(compute_4bar_ngram_hashes, m)?)?;
     m.add_class::<PyGrammarSampler>()?;
+    m.add_class::<PyGrooveSampler>()?;
     Ok(())
 }

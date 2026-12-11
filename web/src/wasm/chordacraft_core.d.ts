@@ -22,6 +22,8 @@ export class WasmGrooveSampler {
     step(logits: Float32Array): number;
 }
 
+export function compute_4bar_ngram_hashes(tokens: Uint16Array | number[]): BigUint64Array;
+
 export function decode_groove_json(tokens: Uint16Array | number[]): string;
 
 export function decode_harmonia_json(tokens: Uint16Array | number[]): string;
@@ -64,6 +66,7 @@ export interface InitOutput {
     readonly memory: WebAssembly.Memory;
     readonly __wbg_wasmgrammarsampler_free: (a: number, b: number) => void;
     readonly __wbg_wasmgroovesampler_free: (a: number, b: number) => void;
+    readonly compute_4bar_ngram_hashes: (a: number, b: number) => [number, number];
     readonly decode_groove_json: (a: number, b: number) => [number, number, number, number];
     readonly decode_harmonia_json: (a: number, b: number) => [number, number, number, number];
     readonly detect_chord_from_pitches: (a: number, b: number, c: number, d: number) => [number, number];
