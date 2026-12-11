@@ -12,7 +12,8 @@
     "build": "npm run copy:ort && tsc --noEmit && vite build",
     "preview": "vite preview",
     "verify": "node scripts/verify-stage06a.mjs",
-    "bench:browser": "node scripts/benchmark-browser.mjs"
+    "bench:browser": "node scripts/benchmark-browser.mjs",
+    "audit:ui": "node scripts/audit-ui-perf.mjs"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",

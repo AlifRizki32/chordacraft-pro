@@ -1,6 +1,6 @@
 # ChordaCraft v1 — Experiment Log & SINTA 2 Research Archive
 
-Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (*locked Quality Gate*), serta analisis kritis model simbolik **Harmonia (~25.9M parameter)** dan **Groove (~3.3M parameter)** dengan arsitektur *100% Free / Rp 0 Static Web + HF Hub* (`AGENT_RULES.md`).
+Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (*locked Quality Gate*), serta analisis kritis model simbolik **Harmonia (~25.9M parameter)** dan **Groove (~3.3M parameter)** dengan arsitektur *100% Free / Rp 0 Static Web + HF Hub*.
 
 ---
 
@@ -178,11 +178,11 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
 
 ---
 
-## 8. Tahap 07 — Skill Penulisan Jurnal Terpadu & Naskah Lengkap Template BUSITI (SINTA 2)
-1. **Skill Penulisan Akademik Terpadu & Pedoman Operasional:**
-   - `.agent/skills/academic-paper-wordcraft/SKILL.md` dan ringkasan operasionalnya di `docs/paper/JOURNAL_RULES.md` menggabungkan empat protokol inti: *Claim-Evidence Alignment* (verifikasi angka langsung dari JSON eksperimen, anti-halusinasi MOS/sitasi), penulisan prosa ilmiah dua tahap (kerangka data → paragraf akademik mengalir), audit prosa ilmiah enam lintasan, serta sanitasi dokumen *Layer A* (Unicode tersembunyi & metadata OOXML) dan *Layer B* (variasi editorial & tata bahasa akademik) berbasis **MCP WordCraft**.
+## 8. Tahap 07 — Penyusunan & Verifikasi Naskah Lengkap Template BUSITI (SINTA 2)
+1. **Protokol Penyusunan & Audit Naskah Akademik:**
+   - Penyusunan naskah menerapkan empat protokol terstruktur: *Claim-Evidence Alignment* (verifikasi angka langsung dari JSON eksperimen, anti-halusinasi MOS/sitasi), penulisan prosa ilmiah dua tahap (kerangka data → paragraf akademik mengalir), audit prosa ilmiah enam lintasan, serta sanitasi dokumen *Layer A* (Unicode tersembunyi & metadata OOXML) dan *Layer B* (variasi editorial & tata bahasa akademik).
 2. **Naskah Jurnal Lengkap & Bibliografi Sinkron (`docs/paper/manuscript/`):**
-   - `ChordaCraft_BUSITI_v1.docx` dibangun secara non-destruktif dari templat asli `BUSITI Template 2024 NEW.docx` (templat asli tetap utuh tanpa perubahan) melalui **MCP WordCraft** serta disempurnakan menggunakan skrip audit `ml/eval/audit_busiti_manuscript.py`.
+   - `ChordaCraft_BUSITI_v1.docx` dibangun secara non-destruktif dari templat asli BUSITI (`BUSITI Template 2024 NEW.docx`) serta disempurnakan menggunakan skrip audit `ml/eval/audit_busiti_manuscript.py`.
    - **Ringkasan Kepatuhan BUSITI & Audit Akhir (Terverifikasi Mandiri MS Word 16.0 PDF/PNG & Crossref API):**
      - Panjang naskah terverifikasi visual pada hasil ekspor **Microsoft Word 16.0 COM (`ExportAsFixedFormat`)**: **11 halaman** (berada tepat pada rentang ideal BUSITI **9–11 halaman**, batas bebas biaya tambahan **≤ 12 halaman**), total **5.542 kata**, nol peringatan korup/perbaikan OOXML, nol halaman kosong, dan nol *caption* gambar terpisah.
      - Abstrak Indonesia **213 kata** (`0` simbol matematika) + **5 kata kunci**; *Abstract* Inggris **203 kata** (`0` simbol matematika) + **5 *keywords***; *Table1* + logo CC-BY-SA + tajuk/kaki halaman BUSITI terjaga penuh dengan kaki halaman judul diperbarui.
@@ -195,5 +195,5 @@ Dokumen ini mencatat kronologi lengkap eksperimen pelatihan, evaluasi objektif (
 ---
 
 ## 9. Status Kesiapan Rilis & Tahap Berikutnya
-- **Tahap 00 s/d Tahap 07 (SELESAI & TERVERIFIKASI):** Seluruh kode sumber, model ONNX publik + runtime ORT CDN (`Jamaludinnnnm/chordacraft-onnx`), 7 figur publikasi SINTA 2 (`fig1` s/d `fig7`), paket produksi `web/dist/` (`<= 0,552 MiB` per berkas, siap deploy Cloudflare Pages), skill penulisan jurnal terpadu, dan naskah siap tinjau `docs/paper/manuscript/ChordaCraft_BUSITI_v1.docx` + `references.bib` telah selesai dan diverifikasi penuh.
+- **Tahap 00 s/d Tahap 07 (SELESAI & TERVERIFIKASI):** Seluruh kode sumber, model ONNX publik + runtime ORT CDN (`Jamaludinnnnm/chordacraft-onnx`), 7 figur publikasi SINTA 2 (`fig1` s/d `fig7`), paket produksi `web/dist/` (`0,377 MiB` maks per berkas pasca-optimasi UI, siap deploy Cloudflare Pages), dan naskah siap tinjau `docs/paper/manuscript/ChordaCraft_BUSITI_v1.docx` + `references.bib` telah selesai dan diverifikasi penuh.
 - **Langkah Manual Penulis:** Melengkapi nama penulis, afiliasi, kode pos, surel korespondensi, dan kaki halaman `Penulis Pertama, et. al.` pada Word, lalu menyinkronkan sitasi melalui Zotero/Mendeley dari `docs/paper/manuscript/references.bib` sebelum unggah OJS BUSITI.

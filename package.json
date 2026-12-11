@@ -7,6 +7,7 @@
     "preview": "npm --prefix web run preview",
     "typecheck": "npm --prefix web run typecheck",
     "verify": "npm --prefix web run verify",
-    "bench:browser": "npm --prefix web run bench:browser"
+    "bench:browser": "npm --prefix web run bench:browser",
+    "audit:ui": "npm --prefix web run audit:ui"
   }
 }
