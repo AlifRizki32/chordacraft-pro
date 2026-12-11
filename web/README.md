@@ -22,4 +22,4 @@ npm run bench:browser # Full cold/warm CDN + WASM SIMD latency benchmark
 - **Build output directory:** `dist`
 - **Node version:** `22` (configured in `web/.nvmrc`)
 
-ONNX model weights (`harmonia-int8.onnx`, `harmonia-fp16.onnx`, `groove-int8.onnx`) and the ORT WebAssembly runtime binary stream directly from Hugging Face Hub (`Jamaludinnnnm/chordacraft-onnx`) with `CORS: *` and are persisted locally via the browser Cache API (`chordacraft-models-v1`). Project saves are stored locally in `IndexedDB`.
+ONNX model weights (`harmonia-int8.onnx` 27.14 MiB, `harmonia-fp16.onnx` 50.43 MiB, `groove-int8.onnx` 4.01 MiB, `groove-fp16.onnx` 6.66 MiB) and the ORT WebAssembly runtime binary (`ort-wasm-simd-threaded.jsep.wasm` 28.15 MiB) stream directly from Hugging Face Hub (`Jamaludinnnnm/chordacraft-onnx`) with `CORS: *` and are persisted locally via the browser Cache API (`chordacraft-models-v1`; `59.31 MiB` total INT8+ORT cache footprint). In production, `aiWorker.ts` runs single-threaded WASM SIMD (`numThreads = 1`) inside a dedicated Web Worker to avoid Chromium's nested `em-pthread` deadlock. Project saves are stored locally in `IndexedDB`.

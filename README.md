@@ -32,7 +32,7 @@
   - **Turntable Transport & VFD Console:** Animated vinyl platter displaying live active chords, articulated tonearm, machined brass transport knobs, live VU meter, loop, and metronome.
   - **Interactive Piano Roll & 9-Lane Drum Deck:** Click/drag to create, move, resize, or erase notes (`Delete`/`Ctrl+Z`/`Ctrl+Y`/`Space`), auto-detect chords from notes via Krumhansl-Schmuckler bass-weighted scoring, toggle `FILL` bars, and zoom X/Y.
   - **Tone.js Audio & Studio Export:** *Salamander Grand Piano* (13-point half-octave sampler) + offline *Warm Synth* voice toggle, 9-piece synthesized GM drum kit, **MIDI (`.mid`)** import/export, offline-rendered **16-bit PCM Audio (`.wav`)**, **`.json`** project export/import, and automatic local **IndexedDB** persistence.
-  - **Bilingual UI & Entry-Level Performance:** Instant `ID | EN` language switcher, zero Canvas 2D redraws during playback (GPU `translate3d` playhead), lazy-loaded audio chunking, and **60.0 FPS** Desktop / **47.3 FPS** mobile (`4×` CPU throttled) responsiveness.
+  - **Bilingual UI & Entry-Level Performance:** Instant `ID | EN` language switcher, zero Canvas 2D redraws during playback (GPU `translate3d` playhead), lazy-loaded audio chunking, and **60.0 FPS** Desktop (`1×`) / **47.3 FPS** mobile (`390×844`, `4×` Main-Thread CDP throttled) UI playback responsiveness.
 
 ---
 
@@ -52,7 +52,7 @@
     </td>
     <td width="34%" valign="top">
       <img src="docs/assets/studio-mobile.png" alt="Responsive 390x844 Mobile Layout" width="100%" />
-      <p align="center"><sub><b>Responsive Mobile (`390×844`):</b> Zero horizontal overflow with 47.3 FPS playback under 4× CPU throttling.</sub></p>
+      <p align="center"><sub><b>Responsive Mobile (`390×844`):</b> Zero horizontal overflow with 47.3 FPS UI playback under 4× Main-Thread CDP CPU throttling.</sub></p>
     </td>
   </tr>
 </table>
@@ -75,35 +75,65 @@ flowchart LR
 
 ## Verified Research & Edge Benchmark Results
 
-All metrics below are directly measured from archived evaluation artifacts in [`docs/paper/`](docs/paper) and [`docs/web_optimization_audit.json`](docs/web_optimization_audit.json).
+All metrics below are directly measured from archived evaluation artifacts in [`docs/paper/`](docs/paper) and [`docs/web_optimization_audit.json`](docs/web_optimization_audit.json). Units follow exact JSON measurements (`MiB = bytes / 1,048,576`, `KiB = bytes / 1,024`).
 
 ### 1. Corpus, Symbolic Decoding & Constrained Quality Gates
 
-| Model / Decoding Mode | Corpus / Split | Val PPL | Test PPL | Syntax Validity | Chord Adherence | 4-Gram Rep Ratio | 4-Bar Mem |
-| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Markov 4-Gram (Baseline)** | PDMX (Harmonia vocab `383`) | `7.3502` | `7.2369` | — | — | — | — |
-| **Harmonia Mode A (Unconstrained)** | PDMX (`56,745` scores) | `1.3873` | `1.3895` | `100.0%` | `88.75%` | `0.4211` | `0.0%` |
-| **Harmonia Mode B (`Rust Grammar` + `λ=1.8`)** | PDMX (`56,745` scores) | **`1.3873`** | **`1.3895`** | **`100.0%`** | **`91.25%`** | **`0.1475` (-65%)** | **`0.0%`** |
-| **Markov 4-Gram (Drum Baseline)** | Groove MIDI (`1,150` perf.) | `14.5844` | `13.4941` | — | — | — | — |
-| **Groove v1 (`Rust Grammar`)** | Groove MIDI (`9` GM lanes) | **`4.9583`** | — | **`100.0%`** | **`100.0%` Fill Acc.** | — | — |
+| Model / Decoding Mode | Corpus / Split | Val PPL | Test PPL | Syntax Validity | Chord Adherence | KL Pitch-Class | Density ρ | 4-Gram Rep (Loops) | 4-Bar Mem |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Markov 4-Gram (Harmonia)** | PDMX (`8M` train / `500k` eval tok) | `7.3502` | `7.2369` | — | — | `0.01460` *(Ref)* | — | — | — |
+| **Harmonia Stage 04D (Unconstrained)** | PDMX (`48` batches / `768` val seqs) | `1.4093` | — | `100.0%` | `78.75%` *(FAIL)* | `0.06170` *(FAIL)* | `0.9216` | — | `0.0%` |
+| **Harmonia Stage 04.5 Mode A (Unconstrained)** | PDMX (`192`-seq PPL subset) | `1.3873` | `1.3895` | `100.0%` | `88.75%` | `0.02227` | `0.9320` | `0.4211` (`1/30`) | `0.0%` |
+| **Harmonia Stage 04.5 Mode B (`Rust Grammar` + `λ=1.8`)** | PDMX (`192`-seq PPL subset) | **`1.3873`** | **`1.3895`** | **`100.0%`** | **`91.25%`** | `0.03042` | `0.9001` | **`0.1475`** (`2/30`) | **`0.0%`** |
+| **Markov 4-Gram (Drum)** | Groove MIDI (`1,150` perf.) | `14.5844` | `13.4941` | — | — | — | — | — | — |
+| **Groove v1 (Unconstrained, `T=0.90`)** | Groove MIDI (`9` GM lanes) | **`4.9583`** | — | **`100.0%`** | **`100.0%` Fill Acc.** | — | — | — | — |
 
-### 2. Single-File ONNX Quantization & Parity (`CPUExecutionProvider`, 4 Threads)
+<details>
+<summary><b>Protocol Details & Known Trade-Offs (Read Before Citing)</b></summary>
 
-| Model Variant | File Size | Top-1 Token Agreement | Val PPL Delta | Decode Throughput | MIDI Validity |
-| :--- | :---: | :---: | :---: | :---: | :---: |
-| `harmonia-fp32` (Reference) | `100.61 MB` | `100.00%` | `0.000%` | `63.11 tok/s` | `100%` |
-| `harmonia-fp16.onnx` | `50.43 MB` | **`100.00%`** | `+0.0003%` | `48.01 tok/s` | `100%` |
-| **`harmonia-int8.onnx`** *(Default)* | **`27.14 MB`** | **`96.33%`** | **`+0.647%`** | **`103.86 tok/s`** | **`100%`** |
-| **`groove-int8.onnx`** *(Default)* | **`4.01 MB`** | **`97.66%`** | **`-0.085%`** | **`330.53 tok/s`** | **`100%`** |
+- **Stage 04D initial failure (`4/6` gates):** Caused by non-canonical prompt token order `[Bar, Pos_0, Chord_*]` in `chord_adherence_pct` (`78.75%`) and val-vs-test prompt asymmetry inflating `KL` (`0.06170`). Fixing both in Stage 04.5 yielded `6/6` locked gate passes for both Mode A and Mode B.
+- **Stage 04.5 PPL subset & protocol asymmetry:** Harmonia `val_ppl = 1.3873` / `test_ppl = 1.3895` (`5.30×` / `5.21×` vs Markov) were measured on `24 batches × 8 = 192` sequences (out of `1,394` val / `1,382` test). Mode A (`seed=100+i`, `max_new_tokens=220`) and Mode B (`seed=200+i`, `max_new_tokens=360`, `λ=1.8` on forced chords, `max_new_tokens=520` density sweep) used differing sampling seeds and token budgets (`docs/paper/03_eval_reports/harmonia_ablation_decoding.json`).
+- **Mode B trade-offs vs Mode A:** Mode B raises chord adherence `+2.50 pp` (`88.75% → 91.25%`) and lowers mean 4-gram pitch repetition by `65.0%` (`0.4211 → 0.1475`), but increases `monotone_or_loop_count` (`1/30 → 2/30`), worsens pitch-class `KL` (`0.02227 → 0.03042`), lowers Density Spearman $\rho$ (`0.9320 → 0.9001`), and worsens FIM `jump_ratio` (`1.212 → 1.347`). Both Mode A and Mode B have higher `KL` than Markov (`0.01460`) and pass the locked `kl_beats_markov` check via its hardcoded `+0.02` tolerance margin (`<= kl_markov + 0.02 = 0.03460`).
+- **Metric definitions:** `syntax_validity_pct = 100.0%` checks Rust decoder non-crash recoverability on `n=30` Harmonia / `n=20` Groove outputs (not strict formal REMI+ completeness). Groove `drum_fill_accuracy_pct = 100.0%` (`n=20`) checks ≥ 1 drum hit in a bar explicitly prompted with `Bar_FILL` at bar start (10 audit `.mid` valid; `0` `.wav` rendered in Stage 04A because FluidSynth was absent).
+
+</details>
+
+### 2. Single-File ONNX Quantization & Parity (`CPUExecutionProvider`, 4 Threads, `onnxruntime 1.31.1`)
+
+| Model Variant | File Size | Prefill Top-1 | Decode KV Top-1 | Overall Top-1 (`1,280` pos) | Val PPL (`24×512` subset) | Decode Throughput | MIDI Validity |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| `harmonia-fp32` (PyTorch / ONNX) | `98.79` / `100.61 MiB` | `100.00%` | `100.00%` | `100.00%` | `1.4538` (`0.00%`) | `36.39` / `63.11 tok/s` | `100%` |
+| `harmonia-fp16.onnx` | `50.43 MiB` | `100.00%` | `100.00%` | **`100.00%`** | `1.4538` (`+0.0003%`) | `48.01 tok/s` | `100%` |
+| **`harmonia-int8.onnx`** *(Default)* | **`27.14 MiB`** | `94.40%` *(below 95%)* | `99.22%` | **`96.33%`** | `1.4632` (**`+0.647%`**) | **`103.86 tok/s`** | **`100%`** |
+| `groove-fp32` (PyTorch / ONNX) | `12.45` / `13.18 MiB` | `100.00%` | `100.00%` | `100.00%` | `5.3228` (`0.00%`) | `129.81` / `248.13 tok/s` | `100%` |
+| `groove-fp16.onnx` | `6.66 MiB` | `99.87%` | `100.00%` | `99.92%` | `5.3228` (`+0.0003%`) | `171.87 tok/s` | `100%` |
+| **`groove-int8.onnx`** *(Default)* | **`4.01 MiB`** | `97.14%` | `98.44%` | **`97.66%`** | `5.3182` (**`-0.085%`**) | **`330.53 tok/s`** *(360-tok cap)* | **`100%`** |
+
+*Note:* Harmonia INT8 missed the `≥ 95%` parity threshold on **prefill alone (`94.40%`)**, though decode KV-cache (`99.22%`) brought combined 1,280-position agreement to **`96.33%`**. Groove ONNX throughput in `verify_onnx_parity.py` (`onnx_parity_benchmark.json`) ran an ad-hoc Python sampler capped at `360` tokens (rather than Rust `GrammarEngine` or a full ~480-token 8-bar drum sequence).
 
 ### 3. Real Browser Performance & Optimization Audit (Edge Chromium, Static `vite preview`)
 
-| Environment | DOM Nodes | Boot JS Heap | Playback FPS | p95 Frame Time | Canvas Playback Redraws | Max Asset in `dist/` |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **Desktop (`1440×900`, `1×` CPU)** | `1,171` | `2.90 MB` | **`60.0 FPS`** | `17.42 ms` | **`0`** | **`0.377 MiB`** *(<< 25 MiB cap)* |
-| **Mobile Entry (`390×844`, `4×` CPU)** | `1,171` | `14.19 MB` | **`47.3 FPS`** | `33.70 ms` | **`0`** | **`0.377 MiB`** |
+1. **Current Production UI Audit (`docs/web_optimization_audit.json`, *Vintage Vinyl* build, max `dist/` asset `0.377 MiB`):**
 
-*Edge inference benchmarks (`browser_benchmark.json` / `web_optimization_audit.json`):* Harmonia `INT8` generates 4 bars in **215 ms TTFT** (`38.4–42.0 tok/s`) on Desktop and **226 ms TTFT** (`37.2 tok/s`) at `4×` CPU throttle; Groove `INT8` generates 4 bars in **7–12 ms TTFT** (`159–300 tok/s`).
+| Environment | DOM Nodes | Boot JS Heap | Playback FPS | p95 Frame Time | Canvas Redraws | Cold CDN 4-Bar Inference |
+| :--- | :---: | :---: | :---: | :---: | :---: | :--- |
+| **Desktop (`1440×900`, `1×` CPU)** | `1,171` | `2.90 MiB` | **`60.0 FPS`** | `17.42 ms` | **`0`** | Harmonia INT8: `215 ms TTFT`, `38.4 tok/s` (`14,167 ms` load)<br/>Groove INT8: `10 ms TTFT`, `159.4 tok/s` (`1,402 ms` load) |
+| **Mobile Entry (`390×844`, `4×` Main-Thread CDP)** | `1,171` | `14.19 MiB` | **`47.3 FPS`** | `33.70 ms` | **`0`** | — |
+
+2. **Cold / Warm Cache API / 8-Bar Browser Latency Benchmark (`docs/paper/06_web_benchmark/browser_benchmark.json`, Stage `06B` build, Intel Core i3-1115G4, `numThreads = 1` WASM SIMD):**
+
+| Scenario | Load Source | Session Load | TTFT | Decode Speed | Inference Wall Time |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| Desktop (`1×`) — Harmonia INT8 4-Bar (Cold) | `cdn_cold` (`55.30 MiB`: ORT `28.15` + H `27.14 MiB`) | `14,068 ms` | `216 ms` | `40.0 tok/s` | `3.23 s` |
+| Desktop (`1×`) — Harmonia INT8 4-Bar (Warm Reload) | `cache_hit` (`5.77×` faster session load) | `2,437 ms` | `173 ms` | `42.0 tok/s` | `3.06 s` |
+| Desktop (`1×`) — Harmonia INT8 8-Bar (In-Memory) | `memory_session` | `0 ms` | `37 ms` | `55.3 tok/s` | `4.61 s` |
+| Desktop (`1×`) — Groove INT8 4-Bar (Cold, Hot ORT) | `cdn_cold` (`4.01 MiB`) | `1,390 ms` | `7 ms` | `300.4 tok/s` | `0.53 s` |
+| Desktop (`1×`) — Groove INT8 4-Bar (Warm Reload) | `cache_hit` *(re-initializes ORT WASM on reload)* | `1,811 ms` | `139 ms` | `110.9 tok/s` | `1.56 s` |
+| Desktop (`1×`) — Groove INT8 8-Bar (In-Memory) | `memory_session` | `0 ms` | `36 ms` | `180.8 tok/s` | `2.70 s` |
+| Mobile (`390×844`, `4×` UI CDP*) — Harmonia 4-Bar | `cache_hit` (after reload) | `2,745 ms` | `226 ms` | `37.2 tok/s` | `3.46 s` |
+| Mobile (`390×844`, `4×` UI CDP*) — Groove 4-Bar | `cache_hit` *(hot-ORT model swap, no reload)* | `354 ms` | `12 ms` | `198.0 tok/s` | `0.81 s` |
+
+*\*Methodological caveat:* Chromium's `Emulation.setCPUThrottlingRate({ rate: 4 })` throttles the **UI Main Thread only** (where Vintage Vinyl UI playback measured `47.3 FPS`); Dedicated Web Workers (`aiWorker.ts`) are rejected by CDP (`-32000`) and executed unthrottled on the host Core i3-1115G4 CPU. Full INT8 Cache API footprint (`ORT 28.15 + Harmonia 27.14 + Groove 4.01 MiB`) = **`59.31 MiB` (`62,191,805 bytes`)**.
 
 <details>
 <summary><b>View Research Benchmark Charts (ONNX Quantization & Browser Edge Latency)</b></summary>
@@ -169,10 +199,10 @@ Open the printed `http://localhost:5173` URL. Prebuilt WASM bindings (`web/src/w
 npm --prefix web run build
 npm --prefix web run verify
 
-# Automated E2E + Desktop (60 FPS) & 4x CPU Mobile performance audit (requires Edge/Chrome)
+# Automated E2E + Desktop (60.0 FPS) & 4x Main-Thread CDP Mobile performance audit (requires Edge/Chrome)
 npm --prefix web run audit:ui
 
-# Rust core test suite (10/10 unit tests + 200 golden vector parity)
+# Rust core test suite (10 unit tests covering codec, grammar, humanizer & 200 native golden vectors)
 cargo test --workspace
 ```
 
@@ -184,7 +214,7 @@ Connect this repository in Cloudflare Pages with:
 - **Build output directory:** `dist`
 - **Node version:** `22` (`web/.nvmrc`)
 
-[`web/public/_headers`](web/public/_headers) automatically enables `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` for `SharedArrayBuffer` WASM SIMD threads while allowing anonymous CORS fetches to Hugging Face Hub CDN.
+[`web/public/_headers`](web/public/_headers) sets `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` (`crossOriginIsolated = true` for `SharedArrayBuffer` readiness while permitting anonymous CORS fetches to Hugging Face Hub CDN). Production ONNX inference runs on single-threaded WASM SIMD (`numThreads = 1`) inside the dedicated Web Worker to avoid Chromium's nested `em-pthread` worker deadlock.
 
 ---
 

@@ -108,7 +108,7 @@ async function main() {
       console.log('[bench] Worker initialized:', initInfo);
       assert.equal(initInfo.cachedBytesTotal, 0, 'Fresh profile must start with empty Cache API');
 
-      // 1A. Cold Load (HF CDN: ORT WASM 29.52 MB + Harmonia INT8 27.14 MB) + 4-Bar Chords -> Piano
+      // 1A. Cold Load (HF CDN: ORT WASM 28.15 MiB + Harmonia INT8 27.14 MiB = 55.30 MiB) + 4-Bar Chords -> Piano
       console.log('[bench] 1A. Harmonia INT8 4-bar COLD CDN load + inference...');
       const desktopHarmoniaCold4 = await page.evaluate(() =>
         window.__CHORDACRAFT_BENCH__.runGenerate({
@@ -161,7 +161,7 @@ async function main() {
       assert.equal(desktopHarmoniaMem8.loadSource, 'memory_session');
       assert.equal(desktopHarmoniaMem8.barsDone, 8);
 
-      // 1D. Cold Load Groove INT8 (HF CDN 4.01 MB) + 4-Bar Add Groove
+      // 1D. Cold Load Groove INT8 (HF CDN 4.01 MiB) + 4-Bar Add Groove
       console.log('[bench] 1D. Groove INT8 4-bar COLD CDN load + inference...');
       const desktopGrooveCold4 = await page.evaluate(() =>
         window.__CHORDACRAFT_BENCH__.runGenerate({
@@ -182,7 +182,7 @@ async function main() {
       await page.reload({ waitUntil: 'networkidle' });
       const cacheAfterBoth = await page.evaluate(() => window.__CHORDACRAFT_BENCH__.waitReady());
       console.log('[bench] Cache state after Harmonia+Groove+ORT:', cacheAfterBoth);
-      assert.ok(cacheAfterBoth.cachedBytesTotal > 55_000_000, 'Cache API must hold ORT + Harmonia + Groove (>55 MB)');
+      assert.ok(cacheAfterBoth.cachedBytesTotal > 55 * 1024 * 1024, 'Cache API must hold ORT + Harmonia + Groove (>55 MiB)');
 
       console.log('[bench] 1E. Groove INT8 4-bar WARM Cache API load + inference...');
       const desktopGrooveWarm4 = await page.evaluate(() =>

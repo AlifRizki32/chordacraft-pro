@@ -53,7 +53,7 @@ export default defineConfig({
   resolve: {
     alias: {
       // Force external-WASM entry (ort.min.mjs) instead of ort.bundle.min.mjs so Vite
-      // never bundles the 29.52 MB JSEP .wasm into dist/assets/ (Cloudflare Pages 25 MiB limit).
+      // never bundles the 28.15 MiB (29.52 MB decimal) JSEP .wasm into dist/assets/ (Cloudflare Pages 25 MiB limit).
       'onnxruntime-web': path.resolve(__dirname, 'node_modules/onnxruntime-web/dist/ort.min.mjs'),
     },
   },
