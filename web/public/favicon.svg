@@ -1,17 +1,25 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
   <defs>
-    <linearGradient id="bg" x1="8" y1="6" x2="56" y2="58" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#5B5CE6"/>
-      <stop offset="100%" stop-color="#8B5CF6"/>
+    <radialGradient id="vinylBg" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#1b1410" />
+      <stop offset="68%" stop-color="#0d0704" />
+      <stop offset="100%" stop-color="#2a190a" />
+    </radialGradient>
+    <linearGradient id="brassRim" x1="10" y1="8" x2="54" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#fae8a8" />
+      <stop offset="48%" stop-color="#c9a043" />
+      <stop offset="100%" stop-color="#7f591a" />
     </linearGradient>
-    <linearGradient id="shine" x1="32" y1="6" x2="32" y2="30" gradientUnits="userSpaceOnUse">
-      <stop offset="0%" stop-color="#FFFFFF" stop-opacity="0.45"/>
-      <stop offset="100%" stop-color="#FFFFFF" stop-opacity="0"/>
+    <linearGradient id="goldLabel" x1="20" y1="18" x2="44" y2="46" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f9e194" />
+      <stop offset="55%" stop-color="#d4ae54" />
+      <stop offset="100%" stop-color="#9e7422" />
     </linearGradient>
   </defs>
-  <rect x="4" y="4" width="56" height="56" rx="18" fill="url(#bg)"/>
-  <rect x="6" y="6" width="52" height="24" rx="14" fill="url(#shine)"/>
-  <rect x="17" y="28" width="7" height="19" rx="3.5" fill="#FFFFFF"/>
-  <rect x="28.5" y="18" width="7" height="29" rx="3.5" fill="#FFFFFF"/>
-  <rect x="40" y="24" width="7" height="23" rx="3.5" fill="#E0E7FF"/>
+  <circle cx="32" cy="32" r="30" fill="url(#vinylBg)" stroke="url(#brassRim)" stroke-width="2.5" />
+  <circle cx="32" cy="32" r="24" stroke="#f5d882" stroke-opacity="0.16" stroke-width="0.9" />
+  <circle cx="32" cy="32" r="19" stroke="#f5d882" stroke-opacity="0.18" stroke-width="0.9" />
+  <circle cx="32" cy="32" r="13.5" fill="url(#goldLabel)" stroke="#4c330c" stroke-width="1.2" />
+  <circle cx="32" cy="32" r="10.2" stroke="#fff7e4" stroke-opacity="0.32" stroke-width="0.8" />
+  <circle cx="32" cy="32" r="2.6" fill="#170b06" stroke="#fff3c4" stroke-width="0.8" />
 </svg>
