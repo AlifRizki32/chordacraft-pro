@@ -1,5 +1,5 @@
 import React from 'react';
-import { ExternalLink, Scale, ShieldCheck, X } from 'lucide-react';
+import { ExternalLink, ShieldCheck } from 'lucide-react';
 import { TranslationDict } from '../i18n/translations';
 
 interface CreditsModalProps {
@@ -45,53 +45,46 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, t, onClose }) 
   if (!open) return null;
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/35 p-4 backdrop-blur-md"
-      onClick={onClose}
-    >
-      <div
-        className="card-3d max-h-[88vh] w-full max-w-2xl overflow-y-auto p-6 text-xs text-slate-700"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="mb-4 flex items-start justify-between gap-3 border-b border-slate-200/80 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-[#5B5CE6] to-[#8B5CF6] text-white shadow-md">
-              <Scale className="h-5 w-5" />
-            </div>
-            <div>
-              <h2 className="text-base font-extrabold tracking-tight text-slate-800">
-                {t.creditsModalTitle}
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-500">{t.creditsSubtitle}</p>
-            </div>
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={t.creditsModalTitle} onClick={onClose}>
+      <div className="modal-brass-card" onClick={(e) => e.stopPropagation()}>
+        <span className="screw tl" />
+        <span className="screw tr" />
+        <span className="screw bl" />
+        <span className="screw br" />
+
+        <div className="mb-3 flex items-start justify-between gap-3 border-b border-[#4a3312]/25 pb-3 pl-2 pr-2">
+          <div>
+            <h2
+              style={{ fontFamily: "'Playfair Display', Georgia, serif" }}
+              className="m-0 text-xl font-black text-[#1b1104]"
+            >
+              {t.creditsModalTitle}
+            </h2>
+            <p className="mt-1 text-xs font-medium text-[#3f2b0d]">{t.creditsSubtitle}</p>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn-3d-soft rounded-xl p-2 text-slate-500 hover:text-slate-800"
-          >
-            <X className="h-4 w-4" />
+          <button type="button" onClick={onClose} aria-label={t.closeBtn} className="stepper-btn shrink-0">
+            ×
           </button>
         </div>
 
-        <div className="flex flex-col gap-2.5">
+        <div className="flex flex-col gap-2 px-1">
           {ATTRIBUTIONS.map((item) => (
             <div
               key={item.name}
-              className="rounded-2xl border border-slate-200/80 bg-white/90 p-3.5 shadow-xs transition hover:border-indigo-200"
+              className="rounded-lg border border-[#4a3312]/30 bg-[#1a1004]/10 p-3 text-xs text-[#211505]"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="font-bold text-slate-800">{item.name}</span>
-                <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700 ring-1 ring-emerald-200/80">
+                <span className="font-extrabold">{item.name}</span>
+                <span className="rounded bg-[#221606]/90 px-2 py-0.5 font-mono-num text-[10px] font-bold text-[#f5de93]">
                   {item.license}
                 </span>
               </div>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-600">{item.role}</p>
+              <p className="mt-1 text-[11px] leading-relaxed text-[#38250b]">{item.role}</p>
               <a
                 href={item.url}
                 target="_blank"
                 rel="noreferrer"
-                className="mt-1.5 inline-flex items-center gap-1 text-[11px] font-semibold text-indigo-600 hover:text-indigo-800 hover:underline"
+                className="mt-1 inline-flex items-center gap-1 text-[11px] font-bold text-[#1b1104] underline decoration-[#5c3f16]/60 hover:decoration-[#1b1104]"
               >
                 <span>{item.url}</span>
                 <ExternalLink className="h-3 w-3" />
@@ -100,15 +93,15 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, t, onClose }) 
           ))}
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200/80 pt-4">
-          <div className="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
-            <ShieldCheck className="h-4 w-4 text-emerald-500" />
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[#4a3312]/25 px-1 pt-3">
+          <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#3f2b0d]">
+            <ShieldCheck className="h-4 w-4 shrink-0" />
             <span>{t.creditsFooterNote}</span>
           </div>
           <button
             type="button"
             onClick={onClose}
-            className="btn-3d-piano rounded-xl px-5 py-2 text-xs font-bold"
+            className="pearl-mini-btn active px-4 py-2 text-xs"
           >
             {t.closeBtn}
           </button>
@@ -117,3 +110,5 @@ export const CreditsModal: React.FC<CreditsModalProps> = ({ open, t, onClose }) 
     </div>
   );
 };
+
+export default CreditsModal;

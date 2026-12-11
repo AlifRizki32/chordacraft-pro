@@ -9,34 +9,17 @@ const SALAMANDER_BASE = 'https://tonejs.github.io/audio/salamander/';
 const SALAMANDER_URLS: Record<string, string> = {
   A0: 'A0.mp3',
   C1: 'C1.mp3',
-  'D#1': 'Ds1.mp3',
   'F#1': 'Fs1.mp3',
-  A1: 'A1.mp3',
   C2: 'C2.mp3',
-  'D#2': 'Ds2.mp3',
   'F#2': 'Fs2.mp3',
-  A2: 'A2.mp3',
   C3: 'C3.mp3',
-  'D#3': 'Ds3.mp3',
   'F#3': 'Fs3.mp3',
-  A3: 'A3.mp3',
   C4: 'C4.mp3',
-  'D#4': 'Ds4.mp3',
   'F#4': 'Fs4.mp3',
-  A4: 'A4.mp3',
   C5: 'C5.mp3',
-  'D#5': 'Ds5.mp3',
   'F#5': 'Fs5.mp3',
-  A5: 'A5.mp3',
   C6: 'C6.mp3',
-  'D#6': 'Ds6.mp3',
-  'F#6': 'Fs6.mp3',
-  A6: 'A6.mp3',
   C7: 'C7.mp3',
-  'D#7': 'Ds7.mp3',
-  'F#7': 'Fs7.mp3',
-  A7: 'A7.mp3',
-  C8: 'C8.mp3',
 };
 
 function midiToNoteName(midi: number): string {
@@ -210,19 +193,48 @@ function createWarmPianoPoly(dest: Tone.ToneAudioNode): Tone.PolySynth {
 }
 
 export class StudioAudioEngine {
-  private pianoGain: Tone.Volume;
-  private drumsGain: Tone.Volume;
-  private metroGain: Tone.Volume;
-  private warmPiano: Tone.PolySynth;
+  private pianoGain: Tone.Volume | null = null;
+  private drumsGain: Tone.Volume | null = null;
+  private metroGain: Tone.Volume | null = null;
+  private warmPiano: Tone.PolySynth | null = null;
   private salamander: Tone.Sampler | null = null;
-  private drumKit: DrumVoices;
-  private metroSynth: Tone.MembraneSynth;
+  private drumKit: DrumVoices | null = null;
+  private metroSynth: Tone.MembraneSynth | null = null;
   private scheduledEventIds: number[] = [];
+  private graphReady = false;
   private initStarted = false;
   private loopTotalSec = 8.0;
+  private lastProject: { piano: PianoPiece; drums: DrumPiece; mixer: MixerState; loop: boolean } | null = null;
+  private lastMixer: MixerState | null = null;
   public pianoSource: PianoSourceKind = 'Warm Synth';
   public pianoVoicePref: PianoVoicePreference = 'grand';
   public onPianoSourceChange?: (src: PianoSourceKind) => void;
+
+  private ensureGraph(): void {
+    if (this.graphReady) return;
+    this.pianoGain = new Tone.Volume(-2).toDestination();
+    this.drumsGain = new Tone.Volume(-5).toDestination();
+    this.metroGain = new Tone.Volume(-10).toDestination();
+    this.warmPiano = createWarmPianoPoly(this.pianoGain);
+    this.drumKit = createDrumKit(this.drumsGain);
+    this.metroSynth = new Tone.MembraneSynth({
+      pitchDecay: 0.01,
+      octaves: 2,
+      envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.02 },
+    }).connect(this.metroGain);
+    this.graphReady = true;
+
+    if (this.lastProject) {
+      this.syncProject(
+        this.lastProject.piano,
+        this.lastProject.drums,
+        this.lastProject.mixer,
+        this.lastProject.loop,
+      );
+    } else if (this.lastMixer) {
+      this.applyMixer(this.lastMixer);
+    }
+  }
 
   setPianoVoicePreference(pref: PianoVoicePreference): void {
     this.pianoVoicePref = pref;
@@ -238,24 +250,13 @@ export class StudioAudioEngine {
   }
 
   private getActivePianoInstrument(): Tone.Sampler | Tone.PolySynth {
-    if (this.pianoVoicePref === 'synth') return this.warmPiano;
-    return this.salamander ?? this.warmPiano;
-  }
-
-  constructor() {
-    this.pianoGain = new Tone.Volume(-2).toDestination();
-    this.drumsGain = new Tone.Volume(-5).toDestination();
-    this.metroGain = new Tone.Volume(-10).toDestination();
-    this.warmPiano = createWarmPianoPoly(this.pianoGain);
-    this.drumKit = createDrumKit(this.drumsGain);
-    this.metroSynth = new Tone.MembraneSynth({
-      pitchDecay: 0.01,
-      octaves: 2,
-      envelope: { attack: 0.001, decay: 0.05, sustain: 0, release: 0.02 },
-    }).connect(this.metroGain);
+    this.ensureGraph();
+    if (this.pianoVoicePref === 'synth') return this.warmPiano!;
+    return this.salamander ?? this.warmPiano!;
   }
 
   async ensureStarted(): Promise<void> {
+    this.ensureGraph();
     await Tone.start();
     if (!this.initStarted) {
       this.initStarted = true;
@@ -264,6 +265,8 @@ export class StudioAudioEngine {
   }
 
   private async loadSalamanderPiano(): Promise<void> {
+    this.ensureGraph();
+    if (!this.pianoGain) return;
     this.pianoSource = 'loading';
     this.onPianoSourceChange?.('loading');
     try {
@@ -276,7 +279,7 @@ export class StudioAudioEngine {
             release: 0.85,
             onload: () => resolve(),
             onerror: (err) => reject(err),
-          }).connect(this.pianoGain);
+          }).connect(this.pianoGain!);
         }),
         new Promise<void>((_, reject) => setTimeout(() => reject(new Error('Salamander timeout')), 4500)),
       ]);
@@ -292,6 +295,11 @@ export class StudioAudioEngine {
   }
 
   applyMixer(mixer: MixerState): void {
+    this.lastMixer = mixer;
+    if (this.lastProject) {
+      this.lastProject = { ...this.lastProject, mixer };
+    }
+    if (!this.graphReady || !this.pianoGain || !this.drumsGain || !this.metroGain) return;
     const anySolo = mixer.pianoSolo || mixer.drumsSolo;
     const pianoOn = !mixer.pianoMuted && (!anySolo || mixer.pianoSolo);
     const drumsOn = !mixer.drumsMuted && (!anySolo || mixer.drumsSolo);
@@ -303,6 +311,7 @@ export class StudioAudioEngine {
   }
 
   private clearScheduled(): void {
+    if (!this.graphReady || this.scheduledEventIds.length === 0) return;
     for (const id of this.scheduledEventIds) {
       Tone.getTransport().clear(id);
     }
@@ -310,20 +319,29 @@ export class StudioAudioEngine {
   }
 
   syncProject(piano: PianoPiece, drums: DrumPiece, mixer: MixerState, loop: boolean): number {
+    this.lastProject = { piano, drums, mixer, loop };
+    this.lastMixer = mixer;
+
+    const bpm = Math.max(40, Math.min(220, piano.header.tempo_bpm || 120));
+    const tsStr = piano.header.time_sig_str || '4/4';
+    const barSec = barDurationSeconds(tsStr, bpm);
+    const totalBars = Math.max(1, piano.bars.length, drums.bars.length);
+    const totalSec = totalBars * barSec;
+    this.loopTotalSec = totalSec;
+
+    // Defer building Tone.js nodes & scheduling until user interacts with audio
+    if (!this.graphReady) {
+      return totalSec;
+    }
+
     this.clearScheduled();
     this.applyMixer(mixer);
 
     const transport = Tone.getTransport();
-    const bpm = Math.max(40, Math.min(220, piano.header.tempo_bpm || 120));
     transport.bpm.value = bpm;
 
-    const tsStr = piano.header.time_sig_str || '4/4';
-    const barSec = barDurationSeconds(tsStr, bpm);
     const hPosPerBar = harmoniaPositionsPerBar(tsStr);
     const gPosPerBar = groovePositionsPerBar(tsStr);
-    const totalBars = Math.max(1, piano.bars.length, drums.bars.length);
-    const totalSec = totalBars * barSec;
-    this.loopTotalSec = totalSec;
 
     transport.loop = loop;
     transport.loopStart = 0;
@@ -352,7 +370,9 @@ export class StudioAudioEngine {
         const onsetSec = barStart + (hit.pos / gPosPerBar) * barSec;
         const velNorm = Math.max(0.08, Math.min(1, hit.velocity / 127));
         const evId = transport.schedule((time) => {
-          triggerDrum(this.drumKit, hit.gm_pitch, time, velNorm);
+          if (this.drumKit) {
+            triggerDrum(this.drumKit, hit.gm_pitch, time, velNorm);
+          }
         }, onsetSec);
         this.scheduledEventIds.push(evId);
       }
@@ -366,7 +386,7 @@ export class StudioAudioEngine {
         const t = b * barSec + beat * beatSec;
         const freq = beat === 0 ? 'G5' : 'C5';
         const evId = transport.schedule((time) => {
-          this.metroSynth.triggerAttackRelease(freq, '32n', time, beat === 0 ? 0.55 : 0.3);
+          this.metroSynth?.triggerAttackRelease(freq, '32n', time, beat === 0 ? 0.55 : 0.3);
         }, t);
         this.scheduledEventIds.push(evId);
       }
@@ -384,6 +404,7 @@ export class StudioAudioEngine {
   }
 
   pause(): void {
+    if (!this.graphReady) return;
     const transport = Tone.getTransport();
     if (transport.state === 'started') {
       transport.pause();
@@ -391,16 +412,19 @@ export class StudioAudioEngine {
   }
 
   stop(): void {
+    if (!this.graphReady) return;
     const transport = Tone.getTransport();
     transport.stop();
     transport.seconds = 0;
   }
 
   seekSeconds(sec: number): void {
+    this.ensureGraph();
     Tone.getTransport().seconds = Math.max(0, Math.min(this.loopTotalSec, sec));
   }
 
   getTransportSeconds(): number {
+    if (!this.graphReady) return 0;
     return Tone.getTransport().seconds;
   }
 
@@ -437,18 +461,22 @@ export class StudioAudioEngine {
 
   async previewDrumHit(gmPitch: number, velocity = 100): Promise<void> {
     await this.ensureStarted();
-    triggerDrum(this.drumKit, gmPitch, Tone.now(), Math.max(0.1, velocity / 127));
+    if (this.drumKit) {
+      triggerDrum(this.drumKit, gmPitch, Tone.now(), Math.max(0.1, velocity / 127));
+    }
   }
 
   dispose(): void {
+    if (!this.graphReady) return;
     this.clearScheduled();
-    this.warmPiano.dispose();
+    this.warmPiano?.dispose();
     this.salamander?.dispose();
-    this.drumKit.dispose();
-    this.metroSynth.dispose();
-    this.pianoGain.dispose();
-    this.drumsGain.dispose();
-    this.metroGain.dispose();
+    this.drumKit?.dispose();
+    this.metroSynth?.dispose();
+    this.pianoGain?.dispose();
+    this.drumsGain?.dispose();
+    this.metroGain?.dispose();
+    this.graphReady = false;
   }
 }
 

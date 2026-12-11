@@ -1,0 +1,114 @@
+{
+  "generated_at_utc": "2026-12-11T17:27:05.161Z",
+  "theme": "Vintage Vinyl, Mother-of-Pearl & Machined Brass",
+  "zero_feature_loss_verified": true,
+  "console_errors": 0,
+  "page_errors": 0,
+  "lazy_audio_chunk_skipped_on_boot": true,
+  "dist_assets_top10": [
+    {
+      "file": "assets/aiWorker-CuWf6IW_.js",
+      "bytes": 395445,
+      "kb": 386.18
+    },
+    {
+      "file": "assets/chordacraft_core_bg-BiAbGHSn.wasm",
+      "bytes": 364956,
+      "kb": 356.4
+    },
+    {
+      "file": "assets/index-CLJ7y2dO.js",
+      "bytes": 291095,
+      "kb": 284.27
+    },
+    {
+      "file": "assets/vendor-tone-CkEiLv6p.js",
+      "bytes": 244227,
+      "kb": 238.5
+    },
+    {
+      "file": "ort/ort-wasm-simd-threaded.jsep.mjs",
+      "bytes": 47250,
+      "kb": 46.14
+    },
+    {
+      "file": "assets/index-DfsRljAV.css",
+      "bytes": 43478,
+      "kb": 42.46
+    },
+    {
+      "file": "ort/ort-wasm-simd-threaded.mjs",
+      "bytes": 24738,
+      "kb": 24.16
+    },
+    {
+      "file": "assets/vendor-icons-bSBRJVWT.js",
+      "bytes": 19443,
+      "kb": 18.99
+    },
+    {
+      "file": "vocab.json",
+      "bytes": 15157,
+      "kb": 14.8
+    },
+    {
+      "file": "models.json",
+      "bytes": 9702,
+      "kb": 9.47
+    }
+  ],
+  "max_dist_file_mib": 0.377,
+  "desktop_1440_1x_cpu": {
+    "boot": {
+      "domNodes": 1171,
+      "usedJsHeapMb": 2.9,
+      "totalJsHeapMb": 5.56,
+      "domContentLoadedMs": 507,
+      "fcpMs": 2376
+    },
+    "playback": {
+      "framesMeasured": 144,
+      "avgFps": 60,
+      "avgFrameMs": 16.66,
+      "p95FrameMs": 17.42,
+      "canvasRedrawsDuringPlayback": 0
+    },
+    "harmonia_int8_4bar": {
+      "ttftMs": 215,
+      "sessionLoadMs": 14167,
+      "tokensGenerated": 121,
+      "tokPerSec": 38.4,
+      "barsDone": 4,
+      "elapsedMs": 17525,
+      "backend": "wasm-simd",
+      "loadSource": "cdn_cold"
+    },
+    "groove_int8_4bar": {
+      "ttftMs": 10,
+      "sessionLoadMs": 1402,
+      "tokensGenerated": 157,
+      "tokPerSec": 159.4,
+      "barsDone": 4,
+      "elapsedMs": 2394,
+      "backend": "wasm-simd",
+      "loadSource": "cdn_cold"
+    }
+  },
+  "mobile_390_4x_cpu_throttled": {
+    "boot": {
+      "domNodes": 1171,
+      "usedJsHeapMb": 14.19,
+      "totalJsHeapMb": 25.21,
+      "domContentLoadedMs": 106,
+      "fcpMs": 426
+    },
+    "playback": {
+      "framesMeasured": 108,
+      "avgFps": 47.3,
+      "avgFrameMs": 21.14,
+      "p95FrameMs": 33.7,
+      "canvasRedrawsDuringPlayback": 0
+    },
+    "horizontal_overflow": false
+  }
+}

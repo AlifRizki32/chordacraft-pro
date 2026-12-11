@@ -77,5 +77,14 @@ export default defineConfig({
     target: 'es2022',
     sourcemap: false,
     chunkSizeWarningLimit: 900,
+    rollupOptions: {
+      output: {
+        manualChunks: {
+          'vendor-react': ['react', 'react-dom'],
+          'vendor-tone': ['tone'],
+          'vendor-icons': ['lucide-react'],
+        },
+      },
+    },
   },
 });
